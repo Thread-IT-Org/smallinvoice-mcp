@@ -52,6 +52,57 @@ class TestSmallInvoiceClientAuth:
 
         await api_client.close()
 
+    async def test_token_not_refreshed_when_valid(self, api_client, mock_api):
+        """Test that valid token is reused without refresh."""
+        import time
+        from smallinvoice_mcp.api_client import TokenInfo
+
+        # Set a valid token manually
+        api_client._token = TokenInfo(
+            access_token="existing_token",
+            expires_at=time.time() + 3600,  # Expires in 1 hour
+        )
+
+        # Should return existing token without API call
+        token = await api_client._ensure_token()
+        assert token == "existing_token"
+
+        await api_client.close()
+
+    async def test_token_refreshed_when_expired(self, api_client, mock_api):
+        """Test that expired token triggers refresh."""
+        import time
+        from smallinvoice_mcp.api_client import TokenInfo
+
+        # Set an expired token
+        api_client._token = TokenInfo(
+            access_token="old_token",
+            expires_at=time.time() - 100,  # Already expired
+        )
+
+        # Should fetch new token
+        token = await api_client._ensure_token()
+        assert token == "test_access_token"  # From mock
+
+        await api_client.close()
+
+    async def test_token_refreshed_within_buffer(self, api_client, mock_api):
+        """Test that token is refreshed when within 60-second buffer."""
+        import time
+        from smallinvoice_mcp.api_client import TokenInfo
+
+        # Set a token expiring in 30 seconds (within 60s buffer)
+        api_client._token = TokenInfo(
+            access_token="almost_expired_token",
+            expires_at=time.time() + 30,
+        )
+
+        # Should fetch new token because within buffer
+        token = await api_client._ensure_token()
+        assert token == "test_access_token"  # From mock
+
+        await api_client.close()
+
 
 class TestSmallInvoiceClientOffers:
     """Tests for offer operations."""
@@ -147,5 +198,241 @@ class TestSmallInvoiceClientOffers:
         )
 
         assert "item" in result
+
+        await api_client.close()
+
+
+class TestPositionBuilding:
+    """Tests for position building with is_product parameter."""
+
+    async def test_create_offer_with_product_position(
+        self, api_client, mock_api_with_request_capture, mock_product_position
+    ):
+        """Test that is_product=True sets catalog_type=P and unit_id=7."""
+        mock, captured = mock_api_with_request_capture
+
+        await api_client.create_offer(positions=[mock_product_position])
+
+        assert len(captured) == 1
+        payload = captured[0]["content"]
+        position = payload["positions"][0]
+
+        assert position["catalog_type"] == "P"
+        assert position["unit_id"] == 7
+        assert position["name"] == "Test Product"
+
+        await api_client.close()
+
+    async def test_create_offer_with_service_position(
+        self, api_client, mock_api_with_request_capture, mock_service_position
+    ):
+        """Test that is_product=False sets catalog_type=S and unit_id=1."""
+        mock, captured = mock_api_with_request_capture
+
+        await api_client.create_offer(positions=[mock_service_position])
+
+        assert len(captured) == 1
+        payload = captured[0]["content"]
+        position = payload["positions"][0]
+
+        assert position["catalog_type"] == "S"
+        assert position["unit_id"] == 1
+        assert position["name"] == "Test Service"
+
+        await api_client.close()
+
+    async def test_create_offer_mixed_positions(
+        self,
+        api_client,
+        mock_api_with_request_capture,
+        mock_product_position,
+        mock_service_position,
+    ):
+        """Test offer with both products and services."""
+        mock, captured = mock_api_with_request_capture
+
+        await api_client.create_offer(
+            positions=[mock_product_position, mock_service_position]
+        )
+
+        assert len(captured) == 1
+        payload = captured[0]["content"]
+        positions = payload["positions"]
+
+        # First position is product
+        assert positions[0]["catalog_type"] == "P"
+        assert positions[0]["unit_id"] == 7
+
+        # Second position is service
+        assert positions[1]["catalog_type"] == "S"
+        assert positions[1]["unit_id"] == 1
+
+        await api_client.close()
+
+    async def test_update_offer_with_product_position(
+        self, api_client, mock_api_with_request_capture, mock_product_position
+    ):
+        """Test that update_offer also handles is_product correctly."""
+        mock, captured = mock_api_with_request_capture
+
+        await api_client.update_offer(offer_id=1, positions=[mock_product_position])
+
+        assert len(captured) == 1
+        payload = captured[0]["content"]
+        position = payload["positions"][0]
+
+        assert position["catalog_type"] == "P"
+        assert position["unit_id"] == 7
+
+        await api_client.close()
+
+    async def test_position_defaults_without_is_product(
+        self, api_client, mock_api_with_request_capture
+    ):
+        """Test that missing is_product defaults to service."""
+        mock, captured = mock_api_with_request_capture
+
+        # Position without is_product field
+        position = {"name": "Default Position", "price": 100.00}
+        await api_client.create_offer(positions=[position])
+
+        assert len(captured) == 1
+        payload = captured[0]["content"]
+        pos = payload["positions"][0]
+
+        # Should default to service
+        assert pos["catalog_type"] == "S"
+        assert pos["unit_id"] == 1
+
+        await api_client.close()
+
+
+class TestPayloadStructure:
+    """Tests for verifying request payload structure."""
+
+    async def test_create_offer_full_payload(
+        self, api_client, mock_api_with_request_capture
+    ):
+        """Test complete payload structure."""
+        mock, captured = mock_api_with_request_capture
+
+        await api_client.create_offer(
+            positions=[{"name": "Service", "price": 100.00}],
+            currency="CHF",
+            language="de",
+            title="Test Title",
+            introduction="Test Intro",
+            conditions="Test Conditions",
+            notes="Internal note",
+        )
+
+        assert len(captured) == 1
+        payload = captured[0]["content"]
+
+        # Check required fields
+        assert "contact_id" in payload
+        assert "contact_address_id" in payload
+        assert "date" in payload
+        assert "valid_until" in payload
+        assert "currency" in payload
+        assert "language" in payload
+        assert "positions" in payload
+
+        # Check texts
+        assert "texts" in payload
+        assert payload["texts"][0]["title"] == "Test Title"
+        assert payload["texts"][0]["introduction"] == "Test Intro"
+        assert payload["texts"][0]["conditions"] == "Test Conditions"
+
+        # Check notes
+        assert payload["notes"] == "Internal note"
+
+        await api_client.close()
+
+    async def test_create_offer_texts_excluded_when_empty(
+        self, api_client, mock_api_with_request_capture
+    ):
+        """Test that texts array is excluded when no text fields provided."""
+        mock, captured = mock_api_with_request_capture
+
+        await api_client.create_offer(
+            positions=[{"name": "Service", "price": 100.00}],
+        )
+
+        assert len(captured) == 1
+        payload = captured[0]["content"]
+
+        # Texts should not be in payload
+        assert "texts" not in payload
+        assert "notes" not in payload
+
+        await api_client.close()
+
+    async def test_create_offer_date_defaults(
+        self, api_client, mock_api_with_request_capture
+    ):
+        """Test that date and valid_until have sensible defaults."""
+        mock, captured = mock_api_with_request_capture
+
+        await api_client.create_offer(
+            positions=[{"name": "Service", "price": 100.00}],
+        )
+
+        assert len(captured) == 1
+        payload = captured[0]["content"]
+
+        # Date should be set
+        assert "date" in payload
+        assert payload["date"] is not None
+
+        # Valid until should be set
+        assert "valid_until" in payload
+        assert payload["valid_until"] is not None
+
+        # Date format check (YYYY-MM-DD)
+        import re
+
+        date_pattern = r"^\d{4}-\d{2}-\d{2}$"
+        assert re.match(date_pattern, payload["date"])
+        assert re.match(date_pattern, payload["valid_until"])
+
+        await api_client.close()
+
+
+class TestErrorHandling:
+    """Tests for API error handling."""
+
+    async def test_api_error_422(self, api_client, mock_api_error_422):
+        """Test handling of 422 Unprocessable Entity error."""
+        import httpx
+
+        with pytest.raises(httpx.HTTPStatusError) as exc_info:
+            await api_client.create_offer(
+                positions=[{"name": "Service", "price": 100.00}],
+            )
+
+        assert exc_info.value.response.status_code == 422
+
+        await api_client.close()
+
+    async def test_api_error_401(self, api_client, mock_api_error_401):
+        """Test handling of 401 Unauthorized error."""
+        import httpx
+
+        with pytest.raises(httpx.HTTPStatusError) as exc_info:
+            await api_client._ensure_token()
+
+        assert exc_info.value.response.status_code == 401
+
+        await api_client.close()
+
+    async def test_api_error_500(self, api_client, mock_api_error_500):
+        """Test handling of 500 Internal Server Error."""
+        import httpx
+
+        with pytest.raises(httpx.HTTPStatusError) as exc_info:
+            await api_client.list_offers()
+
+        assert exc_info.value.response.status_code == 500
 
         await api_client.close()

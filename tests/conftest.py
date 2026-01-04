@@ -1,5 +1,9 @@
 """Pytest configuration and fixtures."""
 
+import json
+import tempfile
+from pathlib import Path
+
 import pytest
 import respx
 from httpx import Response
@@ -138,3 +142,141 @@ def mock_api(mock_token_response, mock_offers_list, mock_offer_detail):
         )
 
         yield mock
+
+
+@pytest.fixture
+def mock_product_position():
+    """Mock position with is_product=True."""
+    return {
+        "name": "Test Product",
+        "description": "A hardware product",
+        "price": 499.00,
+        "amount": 2,
+        "vat": 0,
+        "is_product": True,
+    }
+
+
+@pytest.fixture
+def mock_service_position():
+    """Mock position with is_product=False."""
+    return {
+        "name": "Test Service",
+        "description": "A consulting service",
+        "price": 149.00,
+        "amount": 3,
+        "vat": 0,
+        "is_product": False,
+    }
+
+
+@pytest.fixture
+def mock_api_with_request_capture(mock_token_response, mock_offer_detail):
+    """Set up respx mock that captures request payloads."""
+    captured_requests = []
+
+    def capture_request(request):
+        captured_requests.append({
+            "method": request.method,
+            "url": str(request.url),
+            "content": json.loads(request.content) if request.content else None,
+        })
+        return Response(201, json=mock_offer_detail)
+
+    with respx.mock(assert_all_called=False) as mock:
+        # Token endpoint
+        mock.post("https://api.smallinvoice.com/v2/auth/access-tokens").mock(
+            return_value=Response(200, json=mock_token_response)
+        )
+
+        # Create offer - capture the request
+        mock.post("https://api.smallinvoice.com/v2/receivables/offers").mock(
+            side_effect=capture_request
+        )
+
+        # Update offer - capture the request
+        def capture_update(request):
+            captured_requests.append({
+                "method": request.method,
+                "url": str(request.url),
+                "content": json.loads(request.content) if request.content else None,
+            })
+            return Response(200, json=mock_offer_detail)
+
+        mock.put("https://api.smallinvoice.com/v2/receivables/offers/1").mock(
+            side_effect=capture_update
+        )
+
+        yield mock, captured_requests
+
+
+@pytest.fixture
+def mock_api_error_422(mock_token_response):
+    """Set up respx mock that returns 422 error."""
+    with respx.mock(assert_all_called=False) as mock:
+        mock.post("https://api.smallinvoice.com/v2/auth/access-tokens").mock(
+            return_value=Response(200, json=mock_token_response)
+        )
+        mock.post("https://api.smallinvoice.com/v2/receivables/offers").mock(
+            return_value=Response(422, json={"error": "Unprocessable Entity"})
+        )
+        yield mock
+
+
+@pytest.fixture
+def mock_api_error_401():
+    """Set up respx mock that returns 401 error."""
+    with respx.mock(assert_all_called=False) as mock:
+        mock.post("https://api.smallinvoice.com/v2/auth/access-tokens").mock(
+            return_value=Response(401, json={"error": "Unauthorized"})
+        )
+        yield mock
+
+
+@pytest.fixture
+def mock_api_error_500(mock_token_response):
+    """Set up respx mock that returns 500 error."""
+    with respx.mock(assert_all_called=False) as mock:
+        mock.post("https://api.smallinvoice.com/v2/auth/access-tokens").mock(
+            return_value=Response(200, json=mock_token_response)
+        )
+        mock.get("https://api.smallinvoice.com/v2/receivables/offers").mock(
+            return_value=Response(500, json={"error": "Internal Server Error"})
+        )
+        yield mock
+
+
+@pytest.fixture
+def mock_business_config():
+    """Sample business configuration."""
+    return {
+        "company": {
+            "name": "Test Company",
+            "type": "IT company",
+            "region": "Test Region",
+            "vat_registered": False,
+        },
+        "offer_defaults": {
+            "language": "de",
+            "currency": "CHF",
+            "vat_rate": 0,
+        },
+        "writing_style": {
+            "rules": ["No hyphens"],
+        },
+    }
+
+
+@pytest.fixture
+def temp_config_file(mock_business_config):
+    """Create a temporary business config file."""
+    with tempfile.NamedTemporaryFile(
+        mode="w", suffix=".json", delete=False, encoding="utf-8"
+    ) as f:
+        json.dump(mock_business_config, f)
+        temp_path = f.name
+
+    yield Path(temp_path)
+
+    # Cleanup
+    Path(temp_path).unlink(missing_ok=True)

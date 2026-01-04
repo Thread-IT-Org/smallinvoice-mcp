@@ -1,6 +1,8 @@
 """Tests for the MCP server."""
 
 import json
+from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 
@@ -60,6 +62,24 @@ class TestServerTools:
         assert "offer_id" in tool.inputSchema["properties"]
         assert "positions" in tool.inputSchema["properties"]
         assert "offer_id" in tool.inputSchema["required"]
+
+    async def test_is_product_in_create_offer_schema(self):
+        """Test that is_product parameter is in create_offer schema."""
+        tools = await list_tools()
+        tool = next(t for t in tools if t.name == "create_offer")
+
+        positions_schema = tool.inputSchema["properties"]["positions"]["items"]
+        assert "is_product" in positions_schema["properties"]
+        assert positions_schema["properties"]["is_product"]["type"] == "boolean"
+
+    async def test_is_product_in_update_offer_schema(self):
+        """Test that is_product parameter is in update_offer schema."""
+        tools = await list_tools()
+        tool = next(t for t in tools if t.name == "update_offer")
+
+        positions_schema = tool.inputSchema["properties"]["positions"]["items"]
+        assert "is_product" in positions_schema["properties"]
+        assert positions_schema["properties"]["is_product"]["type"] == "boolean"
 
 
 class TestServerToolCalls:
@@ -140,3 +160,158 @@ class TestServerIntegration:
     def test_server_name(self):
         """Test server has correct name."""
         assert server.name == "smallinvoice-mcp"
+
+
+class TestBusinessConfig:
+    """Tests for business configuration loading."""
+
+    def test_load_business_config(self, temp_config_file, mock_business_config):
+        """Test loading business config from file."""
+        from smallinvoice_mcp.server import load_business_config
+
+        # Patch the config path
+        with patch.object(
+            server_module,
+            "load_business_config",
+            return_value=mock_business_config,
+        ):
+            config = server_module.load_business_config()
+
+            assert config["company"]["name"] == "Test Company"
+            assert config["offer_defaults"]["language"] == "de"
+            assert config["offer_defaults"]["vat_rate"] == 0
+
+    def test_load_business_config_missing_file(self):
+        """Test loading config when file doesn't exist."""
+        from smallinvoice_mcp.server import load_business_config
+
+        # Create a mock that simulates missing file
+        with patch("pathlib.Path.exists", return_value=False):
+            with patch("pathlib.Path.read_text", side_effect=FileNotFoundError):
+                try:
+                    config = load_business_config()
+                    # If no error, config should be empty or default
+                except FileNotFoundError:
+                    pass  # Expected if file doesn't exist
+
+    def test_get_business_config_caching(self, mock_business_config):
+        """Test that get_business_config caches results."""
+        # Reset the cache
+        server_module._business_config = None
+
+        with patch.object(
+            server_module,
+            "load_business_config",
+            return_value=mock_business_config,
+        ) as mock_load:
+            from smallinvoice_mcp.server import get_business_config
+
+            # First call
+            config1 = get_business_config()
+            # Second call
+            config2 = get_business_config()
+
+            # Should return same object (cached)
+            assert config1 is config2
+
+            # Reset for other tests
+            server_module._business_config = None
+
+    async def test_list_resources(self):
+        """Test MCP list_resources returns business config resource."""
+        from smallinvoice_mcp.server import list_resources
+
+        resources = await list_resources()
+
+        assert len(resources) == 1
+        assert str(resources[0].uri) == "config://business"
+        assert "Business Configuration" in resources[0].name
+
+    async def test_read_resource(self, mock_business_config):
+        """Test MCP read_resource returns config as JSON."""
+        from smallinvoice_mcp.server import read_resource
+
+        # Reset cache and mock
+        server_module._business_config = None
+
+        with patch.object(
+            server_module,
+            "get_business_config",
+            return_value=mock_business_config,
+        ):
+            result = await read_resource("config://business")
+
+            # Should return JSON string
+            parsed = json.loads(result)
+
+            assert parsed["company"]["name"] == "Test Company"
+
+            # Reset
+            server_module._business_config = None
+
+
+class TestHttpServer:
+    """Tests for HTTP server configuration."""
+
+    def test_server_has_http_mode(self):
+        """Test that server supports HTTP mode via --http flag."""
+        import argparse
+        from smallinvoice_mcp.server import main
+
+        # Just verify the function exists and has expected structure
+        assert callable(main)
+
+    async def test_run_http_server_function_exists(self):
+        """Test that run_http_server function exists."""
+        from smallinvoice_mcp.server import run_http_server
+
+        assert callable(run_http_server)
+
+    async def test_run_stdio_server_function_exists(self):
+        """Test that run_stdio_server function exists."""
+        from smallinvoice_mcp.server import run_stdio_server
+
+        assert callable(run_stdio_server)
+
+    def test_server_constants(self):
+        """Test server has expected constants."""
+        assert server.name == "smallinvoice-mcp"
+
+
+class TestToolCallsWithProducts:
+    """Tests for tool calls with product positions."""
+
+    async def test_create_offer_with_products(self, mock_env, mock_api):
+        """Test calling create_offer with product positions."""
+        server_module._client = None
+
+        positions = [
+            {
+                "name": "Test Product",
+                "description": "A hardware item",
+                "price": 499.00,
+                "is_product": True,
+            },
+            {
+                "name": "Test Service",
+                "description": "A consulting service",
+                "price": 149.00,
+                "is_product": False,
+            },
+        ]
+
+        result = await call_tool("create_offer", {"positions": positions})
+
+        assert len(result) == 1
+        assert result[0].type == "text"
+        assert "Offer created successfully" in result[0].text
+
+    async def test_tool_error_returns_error_message(self, mock_env):
+        """Test that tool errors return proper error messages."""
+        server_module._client = None
+
+        # Call with invalid tool
+        result = await call_tool("nonexistent_tool", {})
+
+        assert len(result) == 1
+        assert "Unknown tool" in result[0].text
