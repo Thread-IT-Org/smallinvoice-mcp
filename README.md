@@ -193,7 +193,8 @@ Create a new offer.
   - `price` (number, required): Price per unit
   - `description` (string, optional): Description
   - `amount` (number, optional): Quantity (default: 1)
-  - `vat` (number, optional): VAT rate (default: 8.1)
+  - `vat` (number, optional): VAT rate (default: 0)
+  - `is_product` (boolean, optional): Set to true for products/hardware, false for services (default: false)
 - `date` (string, optional): Offer date (YYYY-MM-DD)
 - `valid_until` (string, optional): Valid until date
 - `currency` (string, optional): Currency code (default: CHF)
@@ -210,6 +211,20 @@ Update an existing offer.
 **Parameters:**
 - `offer_id` (integer, required): The offer ID to update
 - All other parameters from `create_offer` are optional
+
+## Products vs Services
+
+Positions can be marked as products or services using the `is_product` parameter:
+
+```json
+// Product (hardware)
+{"name": "QNAP NAS", "price": 723, "amount": 1, "is_product": true}
+
+// Service (default)
+{"name": "Setup & Configuration", "price": 149, "amount": 2}
+```
+
+Products and services are displayed separately in Smallinvoice offers.
 
 ## License
 
