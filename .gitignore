@@ -43,3 +43,4 @@ htmlcov/
 
 # Project specific
 endpoint_plain_html.txt
+.env

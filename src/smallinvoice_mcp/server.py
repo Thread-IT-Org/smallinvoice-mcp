@@ -1,5 +1,6 @@
 """MCP server for Smallinvoice offer management."""
 
+import argparse
 import asyncio
 import json
 from typing import Any
@@ -319,15 +320,75 @@ async def call_tool(name: str, arguments: dict[str, Any]) -> list[TextContent]:
         return [TextContent(type="text", text=f"Error: {str(e)}")]
 
 
-async def run_server() -> None:
-    """Run the MCP server."""
+async def run_stdio_server() -> None:
+    """Run the MCP server with stdio transport."""
     async with stdio_server() as (read_stream, write_stream):
         await server.run(read_stream, write_stream, server.create_initialization_options())
 
 
+async def run_http_server(host: str = "127.0.0.1", port: int = 8000) -> None:
+    """Run the MCP server with HTTP transport using SSE."""
+    from mcp.server.sse import SseServerTransport
+    from starlette.applications import Starlette
+    from starlette.routing import Route, Mount
+    import uvicorn
+
+    # Create the SSE transport
+    sse = SseServerTransport("/messages/")
+
+    async def handle_sse(request):
+        async with sse.connect_sse(
+            request.scope, request.receive, request._send
+        ) as streams:
+            await server.run(
+                streams[0], streams[1], server.create_initialization_options()
+            )
+        # No return - SSE transport already handled response
+
+    # Create Starlette app
+    app = Starlette(
+        debug=True,
+        routes=[
+            Route("/sse", endpoint=handle_sse),
+            Mount("/messages", app=sse.handle_post_message),
+        ],
+    )
+
+    print(f"Starting Smallinvoice MCP server on http://{host}:{port}")
+    print(f"  SSE endpoint: http://{host}:{port}/sse")
+    print(f"  Messages endpoint: http://{host}:{port}/messages/")
+
+    # Run uvicorn
+    config = uvicorn.Config(app, host=host, port=port, log_level="info")
+    uvicorn_server = uvicorn.Server(config)
+    await uvicorn_server.serve()
+
+
 def main() -> None:
     """Entry point for the MCP server."""
-    asyncio.run(run_server())
+    parser = argparse.ArgumentParser(description="Smallinvoice MCP Server")
+    parser.add_argument(
+        "--http",
+        action="store_true",
+        help="Run as HTTP server instead of stdio",
+    )
+    parser.add_argument(
+        "--host",
+        default="127.0.0.1",
+        help="Host to bind to (default: 127.0.0.1)",
+    )
+    parser.add_argument(
+        "--port",
+        type=int,
+        default=8000,
+        help="Port to bind to (default: 8000)",
+    )
+    args = parser.parse_args()
+
+    if args.http:
+        asyncio.run(run_http_server(args.host, args.port))
+    else:
+        asyncio.run(run_stdio_server())
 
 
 if __name__ == "__main__":
