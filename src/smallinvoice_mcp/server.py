@@ -7,7 +7,8 @@ from typing import Any
 
 from mcp.server import Server
 from mcp.server.stdio import stdio_server
-from mcp.types import TextContent, Tool
+from mcp.types import Resource, TextContent, Tool
+from pathlib import Path
 
 from .api_client import SmallInvoiceClient
 
@@ -24,6 +25,48 @@ def get_client() -> SmallInvoiceClient:
     if _client is None:
         _client = SmallInvoiceClient()
     return _client
+
+
+def load_business_config() -> dict:
+    """Load business configuration from business_config.json."""
+    config_path = Path(__file__).parent.parent.parent / "business_config.json"
+    if config_path.exists():
+        with open(config_path, "r", encoding="utf-8") as f:
+            return json.load(f)
+    return {}
+
+
+# Cache the business config
+_business_config: dict | None = None
+
+
+def get_business_config() -> dict:
+    """Get cached business configuration."""
+    global _business_config
+    if _business_config is None:
+        _business_config = load_business_config()
+    return _business_config
+
+
+@server.list_resources()
+async def list_resources() -> list[Resource]:
+    """List available resources."""
+    return [
+        Resource(
+            uri="config://business",
+            name="Business Configuration",
+            description="Company info, offer defaults, and writing style rules for Thread IT",
+        )
+    ]
+
+
+@server.read_resource()
+async def read_resource(uri: str) -> str:
+    """Read a resource by URI."""
+    if uri == "config://business":
+        config = get_business_config()
+        return json.dumps(config, indent=2, ensure_ascii=False)
+    raise ValueError(f"Unknown resource: {uri}")
 
 
 @server.list_tools()
@@ -94,8 +137,8 @@ async def list_tools() -> list[Tool]:
                                 },
                                 "vat": {
                                     "type": "number",
-                                    "description": "VAT rate in percent (default: 8.1 for Switzerland)",
-                                    "default": 8.1,
+                                    "description": "VAT rate in percent (default: 0 - company not VAT registered)",
+                                    "default": 0,
                                 },
                             },
                             "required": ["name", "price"],
@@ -174,8 +217,8 @@ async def list_tools() -> list[Tool]:
                                 },
                                 "vat": {
                                     "type": "number",
-                                    "description": "VAT rate in percent",
-                                    "default": 8.1,
+                                    "description": "VAT rate in percent (default: 0)",
+                                    "default": 0,
                                 },
                             },
                             "required": ["name", "price"],

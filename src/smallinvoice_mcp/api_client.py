@@ -200,7 +200,7 @@ class SmallInvoiceClient:
                 "description": pos.get("description", ""),
                 "price": pos.get("price", 0.0),
                 "amount": pos.get("amount", 1.0),
-                "vat": pos.get("vat", 8.1),
+                "vat": pos.get("vat", 0),
                 "unit_id": pos.get("unit_id", 1),
             }
             offer_positions.append(offer_pos)
@@ -273,7 +273,7 @@ class SmallInvoiceClient:
                     "description": pos.get("description", ""),
                     "price": pos.get("price", 0.0),
                     "amount": pos.get("amount", 1.0),
-                    "vat": pos.get("vat", 8.1),
+                    "vat": pos.get("vat", 0),
                     "unit_id": pos.get("unit_id", 1),
                 }
                 offer_positions.append(offer_pos)
