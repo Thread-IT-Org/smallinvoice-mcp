@@ -331,19 +331,23 @@ async def run_http_server(host: str = "127.0.0.1", port: int = 8000) -> None:
     from mcp.server.sse import SseServerTransport
     from starlette.applications import Starlette
     from starlette.routing import Route, Mount
+    from starlette.responses import Response
     import uvicorn
 
     # Create the SSE transport
     sse = SseServerTransport("/messages/")
 
     async def handle_sse(request):
-        async with sse.connect_sse(
-            request.scope, request.receive, request._send
-        ) as streams:
-            await server.run(
-                streams[0], streams[1], server.create_initialization_options()
-            )
-        # No return - SSE transport already handled response
+        try:
+            async with sse.connect_sse(
+                request.scope, request.receive, request._send
+            ) as streams:
+                await server.run(
+                    streams[0], streams[1], server.create_initialization_options()
+                )
+        except Exception:
+            pass  # Client disconnected
+        return Response()  # Return empty response for Starlette routing
 
     # Create Starlette app
     app = Starlette(
