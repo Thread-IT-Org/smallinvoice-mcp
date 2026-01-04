@@ -440,10 +440,13 @@ def main() -> None:
     )
     args = parser.parse_args()
 
-    if args.http:
-        asyncio.run(run_http_server(args.host, args.port))
-    else:
-        asyncio.run(run_stdio_server())
+    try:
+        if args.http:
+            asyncio.run(run_http_server(args.host, args.port))
+        else:
+            asyncio.run(run_stdio_server())
+    except KeyboardInterrupt:
+        pass  # Clean exit on Ctrl+C
 
 
 if __name__ == "__main__":
