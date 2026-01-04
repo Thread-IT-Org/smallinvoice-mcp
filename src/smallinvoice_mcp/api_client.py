@@ -193,16 +193,15 @@ class SmallInvoiceClient:
         # Build positions with required fields
         offer_positions = []
         for pos in positions:
-            is_product = pos.get("is_product", False)
             offer_pos = {
                 "type": pos.get("type", "N"),
-                "catalog_type": "P" if is_product else pos.get("catalog_type", "S"),
+                "catalog_type": pos.get("catalog_type", "S"),
                 "name": pos.get("name", ""),
                 "description": pos.get("description", ""),
                 "price": pos.get("price", 0.0),
                 "amount": pos.get("amount", 1.0),
                 "vat": pos.get("vat", 0),
-                "unit_id": 7 if is_product else pos.get("unit_id", 1),
+                "unit_id": pos.get("unit_id", 1),
             }
             offer_positions.append(offer_pos)
 
@@ -267,16 +266,15 @@ class SmallInvoiceClient:
         if positions is not None:
             offer_positions = []
             for pos in positions:
-                is_product = pos.get("is_product", False)
                 offer_pos = {
                     "type": pos.get("type", "N"),
-                    "catalog_type": "P" if is_product else pos.get("catalog_type", "S"),
+                    "catalog_type": pos.get("catalog_type", "S"),
                     "name": pos.get("name", ""),
                     "description": pos.get("description", ""),
                     "price": pos.get("price", 0.0),
                     "amount": pos.get("amount", 1.0),
                     "vat": pos.get("vat", 0),
-                    "unit_id": 7 if is_product else pos.get("unit_id", 1),
+                    "unit_id": pos.get("unit_id", 1),
                 }
                 offer_positions.append(offer_pos)
             payload["positions"] = offer_positions

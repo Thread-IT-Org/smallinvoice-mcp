@@ -140,11 +140,6 @@ async def list_tools() -> list[Tool]:
                                     "description": "VAT rate in percent (default: 0 - company not VAT registered)",
                                     "default": 0,
                                 },
-                                "is_product": {
-                                    "type": "boolean",
-                                    "description": "Set to true for products/hardware, false for services (default: false)",
-                                    "default": False,
-                                },
                             },
                             "required": ["name", "price"],
                         },
@@ -224,11 +219,6 @@ async def list_tools() -> list[Tool]:
                                     "type": "number",
                                     "description": "VAT rate in percent (default: 0)",
                                     "default": 0,
-                                },
-                                "is_product": {
-                                    "type": "boolean",
-                                    "description": "Set to true for products/hardware, false for services (default: false)",
-                                    "default": False,
                                 },
                             },
                             "required": ["name", "price"],
