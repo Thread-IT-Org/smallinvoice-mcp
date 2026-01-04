@@ -1,0 +1,334 @@
+"""MCP server for Smallinvoice offer management."""
+
+import asyncio
+import json
+from typing import Any
+
+from mcp.server import Server
+from mcp.server.stdio import stdio_server
+from mcp.types import TextContent, Tool
+
+from .api_client import SmallInvoiceClient
+
+# Create the MCP server
+server = Server("smallinvoice-mcp")
+
+# Global API client instance
+_client: SmallInvoiceClient | None = None
+
+
+def get_client() -> SmallInvoiceClient:
+    """Get or create the API client."""
+    global _client
+    if _client is None:
+        _client = SmallInvoiceClient()
+    return _client
+
+
+@server.list_tools()
+async def list_tools() -> list[Tool]:
+    """List available tools."""
+    return [
+        Tool(
+            name="list_offers",
+            description="List offers from Smallinvoice with optional search query",
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "query": {
+                        "type": "string",
+                        "description": "Optional search query to filter offers",
+                    },
+                    "limit": {
+                        "type": "integer",
+                        "description": "Maximum number of offers to return (default: 20, max: 200)",
+                        "default": 20,
+                    },
+                },
+                "required": [],
+            },
+        ),
+        Tool(
+            name="get_offer",
+            description="Get details of a specific offer by ID",
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "offer_id": {
+                        "type": "integer",
+                        "description": "The ID of the offer to retrieve",
+                    },
+                },
+                "required": ["offer_id"],
+            },
+        ),
+        Tool(
+            name="create_offer",
+            description="Create a new offer with positions. All offers are created with a default contact and should be reassigned manually in Smallinvoice.",
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "positions": {
+                        "type": "array",
+                        "description": "List of position items for the offer",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "name": {
+                                    "type": "string",
+                                    "description": "Position name/title",
+                                },
+                                "description": {
+                                    "type": "string",
+                                    "description": "Detailed description of the position",
+                                },
+                                "price": {
+                                    "type": "number",
+                                    "description": "Price per unit in the offer currency",
+                                },
+                                "amount": {
+                                    "type": "number",
+                                    "description": "Quantity/amount (default: 1)",
+                                    "default": 1,
+                                },
+                                "vat": {
+                                    "type": "number",
+                                    "description": "VAT rate in percent (default: 8.1 for Switzerland)",
+                                    "default": 8.1,
+                                },
+                            },
+                            "required": ["name", "price"],
+                        },
+                    },
+                    "date": {
+                        "type": "string",
+                        "description": "Offer date in YYYY-MM-DD format (default: today)",
+                    },
+                    "valid_until": {
+                        "type": "string",
+                        "description": "Valid until date in YYYY-MM-DD format (default: 30 days from now)",
+                    },
+                    "currency": {
+                        "type": "string",
+                        "description": "Currency code (default: CHF)",
+                        "default": "CHF",
+                    },
+                    "language": {
+                        "type": "string",
+                        "description": "Language code: de, en, es, fr, it (default: de)",
+                        "default": "de",
+                    },
+                    "title": {
+                        "type": "string",
+                        "description": "Document title",
+                    },
+                    "introduction": {
+                        "type": "string",
+                        "description": "Introduction text shown at the beginning of the offer",
+                    },
+                    "conditions": {
+                        "type": "string",
+                        "description": "Terms and conditions text",
+                    },
+                    "notes": {
+                        "type": "string",
+                        "description": "Internal notes (not shown to customer)",
+                    },
+                },
+                "required": ["positions"],
+            },
+        ),
+        Tool(
+            name="update_offer",
+            description="Update an existing offer. Only provided fields will be updated.",
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "offer_id": {
+                        "type": "integer",
+                        "description": "The ID of the offer to update",
+                    },
+                    "positions": {
+                        "type": "array",
+                        "description": "Updated list of positions (replaces all existing positions)",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "name": {
+                                    "type": "string",
+                                    "description": "Position name/title",
+                                },
+                                "description": {
+                                    "type": "string",
+                                    "description": "Detailed description",
+                                },
+                                "price": {
+                                    "type": "number",
+                                    "description": "Price per unit",
+                                },
+                                "amount": {
+                                    "type": "number",
+                                    "description": "Quantity/amount",
+                                    "default": 1,
+                                },
+                                "vat": {
+                                    "type": "number",
+                                    "description": "VAT rate in percent",
+                                    "default": 8.1,
+                                },
+                            },
+                            "required": ["name", "price"],
+                        },
+                    },
+                    "date": {
+                        "type": "string",
+                        "description": "Offer date in YYYY-MM-DD format",
+                    },
+                    "valid_until": {
+                        "type": "string",
+                        "description": "Valid until date in YYYY-MM-DD format",
+                    },
+                    "currency": {
+                        "type": "string",
+                        "description": "Currency code",
+                    },
+                    "language": {
+                        "type": "string",
+                        "description": "Language code: de, en, es, fr, it",
+                    },
+                    "title": {
+                        "type": "string",
+                        "description": "Document title",
+                    },
+                    "introduction": {
+                        "type": "string",
+                        "description": "Introduction text",
+                    },
+                    "conditions": {
+                        "type": "string",
+                        "description": "Terms and conditions text",
+                    },
+                    "notes": {
+                        "type": "string",
+                        "description": "Internal notes",
+                    },
+                },
+                "required": ["offer_id"],
+            },
+        ),
+    ]
+
+
+@server.call_tool()
+async def call_tool(name: str, arguments: dict[str, Any]) -> list[TextContent]:
+    """Handle tool calls."""
+    client = get_client()
+
+    try:
+        if name == "list_offers":
+            result = await client.list_offers(
+                query=arguments.get("query"),
+                limit=arguments.get("limit", 20),
+            )
+            # Format the response for readability
+            offers = result.get("items", [])
+            formatted = []
+            for offer in offers:
+                formatted.append(
+                    {
+                        "id": offer.get("id"),
+                        "number": offer.get("number"),
+                        "contact_name": offer.get("contact_name"),
+                        "date": offer.get("date"),
+                        "valid_until": offer.get("valid_until"),
+                        "total": offer.get("total"),
+                        "currency": offer.get("currency"),
+                        "status": offer.get("status"),
+                    }
+                )
+            return [
+                TextContent(
+                    type="text",
+                    text=json.dumps(
+                        {"offers": formatted, "total_count": len(formatted)}, indent=2
+                    ),
+                )
+            ]
+
+        elif name == "get_offer":
+            offer_id = arguments["offer_id"]
+            result = await client.get_offer(offer_id)
+            offer = result.get("item", {})
+            return [TextContent(type="text", text=json.dumps(offer, indent=2))]
+
+        elif name == "create_offer":
+            result = await client.create_offer(
+                positions=arguments["positions"],
+                date=arguments.get("date"),
+                valid_until=arguments.get("valid_until"),
+                currency=arguments.get("currency", "CHF"),
+                language=arguments.get("language", "de"),
+                title=arguments.get("title"),
+                introduction=arguments.get("introduction"),
+                conditions=arguments.get("conditions"),
+                notes=arguments.get("notes"),
+            )
+            offer = result.get("item", {})
+            return [
+                TextContent(
+                    type="text",
+                    text=f"Offer created successfully!\n\n"
+                    f"ID: {offer.get('id')}\n"
+                    f"Number: {offer.get('number')}\n"
+                    f"Total: {offer.get('currency')} {offer.get('total')}\n"
+                    f"Status: {offer.get('status')}\n\n"
+                    f"Full details:\n{json.dumps(offer, indent=2)}",
+                )
+            ]
+
+        elif name == "update_offer":
+            offer_id = arguments.pop("offer_id")
+            result = await client.update_offer(
+                offer_id=offer_id,
+                positions=arguments.get("positions"),
+                date=arguments.get("date"),
+                valid_until=arguments.get("valid_until"),
+                currency=arguments.get("currency"),
+                language=arguments.get("language"),
+                title=arguments.get("title"),
+                introduction=arguments.get("introduction"),
+                conditions=arguments.get("conditions"),
+                notes=arguments.get("notes"),
+            )
+            offer = result.get("item", {})
+            return [
+                TextContent(
+                    type="text",
+                    text=f"Offer updated successfully!\n\n"
+                    f"ID: {offer.get('id')}\n"
+                    f"Number: {offer.get('number')}\n"
+                    f"Total: {offer.get('currency')} {offer.get('total')}\n\n"
+                    f"Full details:\n{json.dumps(offer, indent=2)}",
+                )
+            ]
+
+        else:
+            return [TextContent(type="text", text=f"Unknown tool: {name}")]
+
+    except Exception as e:
+        return [TextContent(type="text", text=f"Error: {str(e)}")]
+
+
+async def run_server() -> None:
+    """Run the MCP server."""
+    async with stdio_server() as (read_stream, write_stream):
+        await server.run(read_stream, write_stream, server.create_initialization_options())
+
+
+def main() -> None:
+    """Entry point for the MCP server."""
+    asyncio.run(run_server())
+
+
+if __name__ == "__main__":
+    main()
