@@ -56,9 +56,32 @@ SMALLINVOICE_CLIENT_SECRET="op://<vault>/smallinvoice/client_secret"
 
 ## Usage with Claude Code
 
-### Option 1: Project Configuration
+### Option 1: HTTP/SSE (Recommended)
 
-Copy `.mcp.json` to your project or add the server to your Claude Code configuration:
+Start the server manually with 1Password credentials, then connect Claude Code via SSE:
+
+1. Start the server:
+   ```bash
+   op run --env-file=.env -- python -m smallinvoice_mcp.server --http
+   ```
+
+2. Add to your `.mcp.json`:
+   ```json
+   {
+     "mcpServers": {
+       "smallinvoice": {
+         "type": "sse",
+         "url": "http://localhost:8000/sse"
+       }
+     }
+   }
+   ```
+
+This approach keeps credentials in your terminal/IDE and doesn't pass them through Claude Code.
+
+### Option 2: stdio with Environment Variables
+
+Add the server directly to your Claude Code configuration:
 
 ```json
 {
@@ -78,7 +101,7 @@ Copy `.mcp.json` to your project or add the server to your Claude Code configura
 }
 ```
 
-### Option 2: Claude CLI
+### Option 3: Claude CLI
 
 ```bash
 claude mcp add smallinvoice --transport stdio -- python -m smallinvoice_mcp.server
@@ -114,9 +137,23 @@ pytest tests/test_api_client.py
 
 ### Running the Server Manually
 
+**stdio mode (default):**
 ```bash
 python -m smallinvoice_mcp.server
 ```
+
+**HTTP/SSE mode (standalone server):**
+```bash
+# Start server with 1Password CLI to inject credentials
+op run --env-file=.env -- python -m smallinvoice_mcp.server --http
+
+# Or with explicit environment variables
+python -m smallinvoice_mcp.server --http --host 127.0.0.1 --port 8000
+```
+
+The HTTP server exposes:
+- SSE endpoint: `http://localhost:8000/sse`
+- Messages endpoint: `http://localhost:8000/messages/`
 
 ### PyCharm Configuration
 
