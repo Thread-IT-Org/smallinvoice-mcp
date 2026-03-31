@@ -1,7 +1,7 @@
 [project]
 name = "smallinvoice-mcp"
 version = "0.1.0"
-description = "MCP server for managing smallinvoice offers"
+description = "MCP server for managing smallinvoice offers and invoices"
 requires-python = ">=3.12"
 dependencies = [
     "mcp>=1.0.0",

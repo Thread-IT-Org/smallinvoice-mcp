@@ -22,7 +22,11 @@ class TestServerTools:
         assert "get_offer" in tool_names
         assert "create_offer" in tool_names
         assert "update_offer" in tool_names
-        assert len(tools) == 4
+        assert "list_invoices" in tool_names
+        assert "get_invoice" in tool_names
+        assert "create_invoice" in tool_names
+        assert "update_invoice" in tool_names
+        assert len(tools) == 8
 
     async def test_list_offers_tool_schema(self):
         """Test list_offers tool has correct schema."""
@@ -80,6 +84,61 @@ class TestServerTools:
         positions_schema = tool.inputSchema["properties"]["positions"]["items"]
         assert "is_product" in positions_schema["properties"]
         assert positions_schema["properties"]["is_product"]["type"] == "boolean"
+
+    async def test_list_invoices_tool_schema(self):
+        """Test list_invoices tool has correct schema."""
+        tools = await list_tools()
+        tool = next(t for t in tools if t.name == "list_invoices")
+
+        assert tool.inputSchema["type"] == "object"
+        assert "query" in tool.inputSchema["properties"]
+        assert "limit" in tool.inputSchema["properties"]
+        assert tool.inputSchema["required"] == []
+
+    async def test_get_invoice_tool_schema(self):
+        """Test get_invoice tool has correct schema."""
+        tools = await list_tools()
+        tool = next(t for t in tools if t.name == "get_invoice")
+
+        assert tool.inputSchema["type"] == "object"
+        assert "invoice_id" in tool.inputSchema["properties"]
+        assert "invoice_id" in tool.inputSchema["required"]
+
+    async def test_create_invoice_tool_schema(self):
+        """Test create_invoice tool has correct schema."""
+        tools = await list_tools()
+        tool = next(t for t in tools if t.name == "create_invoice")
+
+        props = tool.inputSchema["properties"]
+        assert "positions" in props
+        assert "due" in props
+        assert "period_from" in props
+        assert "period_to" in props
+        assert "period_text" in props
+        assert "currency" in props
+        assert "positions" in tool.inputSchema["required"]
+
+        # Check is_product in position items
+        positions_schema = props["positions"]["items"]
+        assert "is_product" in positions_schema["properties"]
+
+    async def test_update_invoice_tool_schema(self):
+        """Test update_invoice tool has correct schema."""
+        tools = await list_tools()
+        tool = next(t for t in tools if t.name == "update_invoice")
+
+        props = tool.inputSchema["properties"]
+        assert "invoice_id" in props
+        assert "positions" in props
+        assert "due" in props
+        assert "period_from" in props
+        assert "period_to" in props
+        assert "period_text" in props
+        assert "invoice_id" in tool.inputSchema["required"]
+
+        # Check is_product in position items
+        positions_schema = props["positions"]["items"]
+        assert "is_product" in positions_schema["properties"]
 
 
 class TestServerToolCalls:
@@ -143,6 +202,81 @@ class TestServerToolCalls:
         assert len(result) == 1
         assert result[0].type == "text"
         assert "Offer updated successfully" in result[0].text
+
+    async def test_list_invoices_call(self, mock_env, mock_api):
+        """Test calling list_invoices tool."""
+        server_module._client = None
+
+        result = await call_tool("list_invoices", {"limit": 10})
+
+        assert len(result) == 1
+        assert result[0].type == "text"
+        data = json.loads(result[0].text)
+        assert "invoices" in data
+        assert "total_count" in data
+
+    async def test_get_invoice_call(self, mock_env, mock_api):
+        """Test calling get_invoice tool."""
+        server_module._client = None
+
+        result = await call_tool("get_invoice", {"invoice_id": 10})
+
+        assert len(result) == 1
+        assert result[0].type == "text"
+        data = json.loads(result[0].text)
+        assert data["id"] == 10
+        assert data["number"] == "INV-001"
+
+    async def test_create_invoice_call(self, mock_env, mock_api):
+        """Test calling create_invoice tool."""
+        server_module._client = None
+
+        positions = [
+            {
+                "name": "IT Consulting",
+                "description": "Monthly service",
+                "price": 150.00,
+            }
+        ]
+
+        result = await call_tool("create_invoice", {"positions": positions})
+
+        assert len(result) == 1
+        assert result[0].type == "text"
+        assert "Invoice created successfully" in result[0].text
+
+    async def test_create_invoice_with_period(self, mock_env, mock_api):
+        """Test calling create_invoice with period fields."""
+        server_module._client = None
+
+        result = await call_tool(
+            "create_invoice",
+            {
+                "positions": [{"name": "Service", "price": 100.00}],
+                "period_from": "2024-01-01",
+                "period_to": "2024-01-31",
+                "period_text": "January 2024",
+            },
+        )
+
+        assert len(result) == 1
+        assert "Invoice created successfully" in result[0].text
+
+    async def test_update_invoice_call(self, mock_env, mock_api):
+        """Test calling update_invoice tool."""
+        server_module._client = None
+
+        result = await call_tool(
+            "update_invoice",
+            {
+                "invoice_id": 10,
+                "notes": "Updated",
+            },
+        )
+
+        assert len(result) == 1
+        assert result[0].type == "text"
+        assert "Invoice updated successfully" in result[0].text
 
     async def test_unknown_tool_call(self, mock_env):
         """Test calling unknown tool returns error."""
@@ -306,6 +440,31 @@ class TestToolCallsWithProducts:
         assert result[0].type == "text"
         assert "Offer created successfully" in result[0].text
 
+    async def test_create_invoice_with_products(self, mock_env, mock_api):
+        """Test calling create_invoice with product positions."""
+        server_module._client = None
+
+        positions = [
+            {
+                "name": "Server Hardware",
+                "description": "Rack server",
+                "price": 3500.00,
+                "is_product": True,
+            },
+            {
+                "name": "Installation Service",
+                "description": "Server setup",
+                "price": 500.00,
+                "is_product": False,
+            },
+        ]
+
+        result = await call_tool("create_invoice", {"positions": positions})
+
+        assert len(result) == 1
+        assert result[0].type == "text"
+        assert "Invoice created successfully" in result[0].text
+
     async def test_tool_error_returns_error_message(self, mock_env):
         """Test that tool errors return proper error messages."""
         server_module._client = None
@@ -315,3 +474,38 @@ class TestToolCallsWithProducts:
 
         assert len(result) == 1
         assert "Unknown tool" in result[0].text
+
+
+class TestInvoiceListFormatting:
+    """Tests for invoice list response formatting."""
+
+    async def test_list_invoices_includes_total_paid(self, mock_env, mock_api):
+        """Test that list_invoices response includes total_paid field."""
+        server_module._client = None
+
+        result = await call_tool("list_invoices", {})
+
+        data = json.loads(result[0].text)
+        invoice = data["invoices"][0]
+        assert "total_paid" in invoice
+        assert "due" in invoice
+
+    async def test_list_invoices_includes_due_date(self, mock_env, mock_api):
+        """Test that list_invoices response includes due date."""
+        server_module._client = None
+
+        result = await call_tool("list_invoices", {})
+
+        data = json.loads(result[0].text)
+        invoice = data["invoices"][0]
+        assert invoice["due"] == "2024-02-14"
+
+    async def test_list_invoices_with_query(self, mock_env, mock_api):
+        """Test list_invoices with search query parameter."""
+        server_module._client = None
+
+        result = await call_tool("list_invoices", {"query": "consulting", "limit": 5})
+
+        assert len(result) == 1
+        data = json.loads(result[0].text)
+        assert "invoices" in data

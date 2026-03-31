@@ -399,6 +399,430 @@ class TestPayloadStructure:
         await api_client.close()
 
 
+class TestSmallInvoiceClientInvoices:
+    """Tests for invoice operations."""
+
+    async def test_list_invoices(self, api_client, mock_api, mock_invoices_list):
+        """Test listing invoices."""
+        result = await api_client.list_invoices()
+
+        assert "items" in result
+        assert len(result["items"]) == 1
+        assert result["items"][0]["number"] == "INV-001"
+
+        await api_client.close()
+
+    async def test_list_invoices_with_query(self, api_client, mock_api):
+        """Test listing invoices with search query."""
+        result = await api_client.list_invoices(query="consulting", limit=10)
+
+        assert "items" in result
+
+        await api_client.close()
+
+    async def test_get_invoice(self, api_client, mock_api, mock_invoice_detail):
+        """Test getting a single invoice."""
+        result = await api_client.get_invoice(10)
+
+        assert "item" in result
+        assert result["item"]["id"] == 10
+        assert result["item"]["number"] == "INV-001"
+
+        await api_client.close()
+
+    async def test_create_invoice(self, api_client, mock_api):
+        """Test creating an invoice."""
+        positions = [
+            {
+                "name": "IT Consulting",
+                "description": "Monthly consulting",
+                "price": 150.00,
+                "amount": 10,
+                "vat": 0,
+            }
+        ]
+
+        result = await api_client.create_invoice(
+            positions=positions,
+            currency="CHF",
+            language="de",
+            title="January Invoice",
+        )
+
+        assert "item" in result
+        assert result["item"]["id"] == 10
+
+        await api_client.close()
+
+    async def test_create_invoice_defaults(self, api_client, mock_api):
+        """Test creating an invoice uses default contact."""
+        positions = [{"name": "Service", "price": 50.00}]
+
+        result = await api_client.create_invoice(positions=positions)
+
+        assert "item" in result
+
+        await api_client.close()
+
+    async def test_create_invoice_with_period(self, api_client, mock_api_with_request_capture):
+        """Test creating an invoice with service period fields."""
+        mock, captured = mock_api_with_request_capture
+
+        await api_client.create_invoice(
+            positions=[{"name": "Service", "price": 100.00}],
+            period_from="2024-01-01",
+            period_to="2024-01-31",
+            period_text="January 2024 services",
+        )
+
+        assert len(captured) == 1
+        payload = captured[0]["content"]
+        assert payload["period_from"] == "2024-01-01"
+        assert payload["period_to"] == "2024-01-31"
+        assert payload["period_text"] == "January 2024 services"
+
+        await api_client.close()
+
+    async def test_update_invoice(self, api_client, mock_api):
+        """Test updating an invoice."""
+        result = await api_client.update_invoice(
+            invoice_id=10,
+            notes="Updated notes",
+        )
+
+        assert "item" in result
+        assert result["item"]["id"] == 10
+
+        await api_client.close()
+
+    async def test_update_invoice_positions(self, api_client, mock_api):
+        """Test updating invoice positions."""
+        positions = [
+            {
+                "name": "Updated Service",
+                "description": "Updated description",
+                "price": 200.00,
+                "amount": 2,
+            }
+        ]
+
+        result = await api_client.update_invoice(
+            invoice_id=10,
+            positions=positions,
+        )
+
+        assert "item" in result
+
+        await api_client.close()
+
+
+class TestInvoicePositionBuilding:
+    """Tests for invoice position building with is_product parameter."""
+
+    async def test_create_invoice_with_product_position(
+        self, api_client, mock_api_with_request_capture, mock_product_position
+    ):
+        """Test that is_product=True sets catalog_type=P and unit_id=7 for invoices."""
+        mock, captured = mock_api_with_request_capture
+
+        await api_client.create_invoice(positions=[mock_product_position])
+
+        assert len(captured) == 1
+        payload = captured[0]["content"]
+        position = payload["positions"][0]
+
+        assert position["catalog_type"] == "P"
+        assert position["unit_id"] == 7
+        assert position["name"] == "Test Product"
+
+        await api_client.close()
+
+    async def test_create_invoice_with_service_position(
+        self, api_client, mock_api_with_request_capture, mock_service_position
+    ):
+        """Test that is_product=False sets catalog_type=S and unit_id=1 for invoices."""
+        mock, captured = mock_api_with_request_capture
+
+        await api_client.create_invoice(positions=[mock_service_position])
+
+        assert len(captured) == 1
+        payload = captured[0]["content"]
+        position = payload["positions"][0]
+
+        assert position["catalog_type"] == "S"
+        assert position["unit_id"] == 1
+        assert position["name"] == "Test Service"
+
+        await api_client.close()
+
+    async def test_create_invoice_mixed_positions(
+        self,
+        api_client,
+        mock_api_with_request_capture,
+        mock_product_position,
+        mock_service_position,
+    ):
+        """Test invoice with both products and services."""
+        mock, captured = mock_api_with_request_capture
+
+        await api_client.create_invoice(
+            positions=[mock_product_position, mock_service_position]
+        )
+
+        assert len(captured) == 1
+        payload = captured[0]["content"]
+        positions = payload["positions"]
+
+        assert positions[0]["catalog_type"] == "P"
+        assert positions[0]["unit_id"] == 7
+        assert positions[1]["catalog_type"] == "S"
+        assert positions[1]["unit_id"] == 1
+
+        await api_client.close()
+
+    async def test_update_invoice_with_product_position(
+        self, api_client, mock_api_with_request_capture, mock_product_position
+    ):
+        """Test that update_invoice also handles is_product correctly."""
+        mock, captured = mock_api_with_request_capture
+
+        await api_client.update_invoice(invoice_id=10, positions=[mock_product_position])
+
+        assert len(captured) == 1
+        payload = captured[0]["content"]
+        position = payload["positions"][0]
+
+        assert position["catalog_type"] == "P"
+        assert position["unit_id"] == 7
+
+        await api_client.close()
+
+    async def test_invoice_position_defaults_without_is_product(
+        self, api_client, mock_api_with_request_capture
+    ):
+        """Test that missing is_product defaults to service for invoices."""
+        mock, captured = mock_api_with_request_capture
+
+        position = {"name": "Default Position", "price": 100.00}
+        await api_client.create_invoice(positions=[position])
+
+        assert len(captured) == 1
+        payload = captured[0]["content"]
+        pos = payload["positions"][0]
+
+        assert pos["catalog_type"] == "S"
+        assert pos["unit_id"] == 1
+
+        await api_client.close()
+
+
+class TestInvoicePayloadStructure:
+    """Tests for verifying invoice request payload structure."""
+
+    async def test_create_invoice_full_payload(
+        self, api_client, mock_api_with_request_capture
+    ):
+        """Test complete invoice payload structure."""
+        mock, captured = mock_api_with_request_capture
+
+        await api_client.create_invoice(
+            positions=[{"name": "Service", "price": 100.00}],
+            currency="CHF",
+            language="de",
+            title="Test Title",
+            introduction="Test Intro",
+            conditions="Test Conditions",
+            notes="Internal note",
+        )
+
+        assert len(captured) == 1
+        payload = captured[0]["content"]
+
+        assert "contact_id" in payload
+        assert "contact_address_id" in payload
+        assert "date" in payload
+        assert "due" in payload
+        assert "currency" in payload
+        assert "language" in payload
+        assert "positions" in payload
+
+        assert "texts" in payload
+        assert payload["texts"][0]["title"] == "Test Title"
+        assert payload["texts"][0]["introduction"] == "Test Intro"
+        assert payload["texts"][0]["conditions"] == "Test Conditions"
+
+        assert payload["notes"] == "Internal note"
+
+        await api_client.close()
+
+    async def test_create_invoice_texts_excluded_when_empty(
+        self, api_client, mock_api_with_request_capture
+    ):
+        """Test that texts array is excluded when no text fields provided."""
+        mock, captured = mock_api_with_request_capture
+
+        await api_client.create_invoice(
+            positions=[{"name": "Service", "price": 100.00}],
+        )
+
+        assert len(captured) == 1
+        payload = captured[0]["content"]
+
+        assert "texts" not in payload
+        assert "notes" not in payload
+
+        await api_client.close()
+
+    async def test_create_invoice_date_defaults(
+        self, api_client, mock_api_with_request_capture
+    ):
+        """Test that date and due have sensible defaults."""
+        mock, captured = mock_api_with_request_capture
+
+        await api_client.create_invoice(
+            positions=[{"name": "Service", "price": 100.00}],
+        )
+
+        assert len(captured) == 1
+        payload = captured[0]["content"]
+
+        assert "date" in payload
+        assert payload["date"] is not None
+        assert "due" in payload
+        assert payload["due"] is not None
+
+        import re
+
+        date_pattern = r"^\d{4}-\d{2}-\d{2}$"
+        assert re.match(date_pattern, payload["date"])
+        assert re.match(date_pattern, payload["due"])
+
+        await api_client.close()
+
+    async def test_create_invoice_due_default_30_days(
+        self, api_client, mock_api_with_request_capture
+    ):
+        """Test that due date is approximately 30 days after date when using defaults."""
+        mock, captured = mock_api_with_request_capture
+
+        await api_client.create_invoice(
+            positions=[{"name": "Service", "price": 100.00}],
+        )
+
+        assert len(captured) == 1
+        payload = captured[0]["content"]
+
+        from datetime import datetime
+
+        date = datetime.strptime(payload["date"], "%Y-%m-%d")
+        due = datetime.strptime(payload["due"], "%Y-%m-%d")
+        delta = (due - date).days
+
+        assert delta == 30
+
+        await api_client.close()
+
+    async def test_create_invoice_with_period_fields(
+        self, api_client, mock_api_with_request_capture
+    ):
+        """Test that period fields are included in payload when provided."""
+        mock, captured = mock_api_with_request_capture
+
+        await api_client.create_invoice(
+            positions=[{"name": "Service", "price": 100.00}],
+            period_from="2024-01-01",
+            period_to="2024-01-31",
+            period_text="January services",
+        )
+
+        assert len(captured) == 1
+        payload = captured[0]["content"]
+
+        assert payload["period_from"] == "2024-01-01"
+        assert payload["period_to"] == "2024-01-31"
+        assert payload["period_text"] == "January services"
+
+        await api_client.close()
+
+    async def test_create_invoice_period_excluded_when_not_provided(
+        self, api_client, mock_api_with_request_capture
+    ):
+        """Test that period fields are absent when not provided."""
+        mock, captured = mock_api_with_request_capture
+
+        await api_client.create_invoice(
+            positions=[{"name": "Service", "price": 100.00}],
+        )
+
+        assert len(captured) == 1
+        payload = captured[0]["content"]
+
+        assert "period_from" not in payload
+        assert "period_to" not in payload
+        assert "period_text" not in payload
+
+        await api_client.close()
+
+    async def test_invoice_text_has_status_d(
+        self, api_client, mock_api_with_request_capture
+    ):
+        """Test that invoice texts have status 'D' for default."""
+        mock, captured = mock_api_with_request_capture
+
+        await api_client.create_invoice(
+            positions=[{"name": "Service", "price": 100.00}],
+            title="Invoice Title",
+        )
+
+        assert len(captured) == 1
+        payload = captured[0]["content"]
+
+        assert payload["texts"][0]["status"] == "D"
+
+        await api_client.close()
+
+
+class TestBuildPositionsHelper:
+    """Tests for the _build_positions helper method."""
+
+    def test_build_positions_empty_list(self, api_client):
+        """Test building positions from empty list."""
+        result = api_client._build_positions([])
+        assert result == []
+
+    def test_build_positions_service_default(self, api_client):
+        """Test that missing is_product defaults to service."""
+        result = api_client._build_positions([{"name": "Item", "price": 10}])
+        assert result[0]["catalog_type"] == "S"
+        assert result[0]["unit_id"] == 1
+
+    def test_build_positions_product(self, api_client):
+        """Test is_product=True sets catalog_type=P and unit_id=7."""
+        result = api_client._build_positions([{"name": "Item", "price": 10, "is_product": True}])
+        assert result[0]["catalog_type"] == "P"
+        assert result[0]["unit_id"] == 7
+
+    def test_build_positions_preserves_all_fields(self, api_client):
+        """Test all input fields are mapped correctly."""
+        result = api_client._build_positions([{
+            "name": "Test",
+            "description": "Desc",
+            "price": 99.99,
+            "amount": 5.0,
+            "vat": 7.7,
+            "is_product": False,
+        }])
+        pos = result[0]
+        assert pos["type"] == "N"
+        assert pos["name"] == "Test"
+        assert pos["description"] == "Desc"
+        assert pos["price"] == 99.99
+        assert pos["amount"] == 5.0
+        assert pos["vat"] == 7.7
+        assert pos["catalog_type"] == "S"
+        assert pos["unit_id"] == 1
+
+
 class TestErrorHandling:
     """Tests for API error handling."""
 
@@ -434,5 +858,214 @@ class TestErrorHandling:
             await api_client.list_offers()
 
         assert exc_info.value.response.status_code == 500
+
+        await api_client.close()
+
+    async def test_invoice_api_error_422(self, api_client, mock_api_invoice_error_422):
+        """Test handling of 422 error for invoice creation."""
+        import httpx
+
+        with pytest.raises(httpx.HTTPStatusError) as exc_info:
+            await api_client.create_invoice(
+                positions=[{"name": "Service", "price": 100.00}],
+            )
+
+        assert exc_info.value.response.status_code == 422
+
+        await api_client.close()
+
+    async def test_invoice_api_error_500(self, api_client, mock_api_error_500):
+        """Test handling of 500 error for invoice list."""
+        import httpx
+
+        with pytest.raises(httpx.HTTPStatusError) as exc_info:
+            await api_client.list_invoices()
+
+        assert exc_info.value.response.status_code == 500
+
+        await api_client.close()
+
+
+class TestEdgeCases:
+    """Tests for edge cases in both offer and invoice operations."""
+
+    async def test_create_invoice_empty_positions(
+        self, api_client, mock_api_with_request_capture
+    ):
+        """Test creating invoice with empty positions list."""
+        mock, captured = mock_api_with_request_capture
+
+        await api_client.create_invoice(positions=[])
+
+        assert len(captured) == 1
+        payload = captured[0]["content"]
+        assert payload["positions"] == []
+
+        await api_client.close()
+
+    async def test_create_invoice_minimal_position(
+        self, api_client, mock_api_with_request_capture
+    ):
+        """Test creating invoice with position having only required fields."""
+        mock, captured = mock_api_with_request_capture
+
+        await api_client.create_invoice(
+            positions=[{"name": "Minimal", "price": 50.00}]
+        )
+
+        assert len(captured) == 1
+        pos = captured[0]["content"]["positions"][0]
+        assert pos["name"] == "Minimal"
+        assert pos["price"] == 50.00
+        assert pos["amount"] == 1.0
+        assert pos["vat"] == 0
+        assert pos["description"] == ""
+        assert pos["type"] == "N"
+
+        await api_client.close()
+
+    async def test_create_invoice_zero_price_position(
+        self, api_client, mock_api_with_request_capture
+    ):
+        """Test creating invoice with zero-price position."""
+        mock, captured = mock_api_with_request_capture
+
+        await api_client.create_invoice(
+            positions=[{"name": "Free Item", "price": 0}]
+        )
+
+        assert len(captured) == 1
+        pos = captured[0]["content"]["positions"][0]
+        assert pos["price"] == 0
+
+        await api_client.close()
+
+    async def test_create_invoice_negative_amount(
+        self, api_client, mock_api_with_request_capture
+    ):
+        """Test creating invoice with negative amount passes through to API."""
+        mock, captured = mock_api_with_request_capture
+
+        await api_client.create_invoice(
+            positions=[{"name": "Credit", "price": 100.00, "amount": -1}]
+        )
+
+        assert len(captured) == 1
+        pos = captured[0]["content"]["positions"][0]
+        assert pos["amount"] == -1
+
+        await api_client.close()
+
+    async def test_create_invoice_many_positions(
+        self, api_client, mock_api_with_request_capture
+    ):
+        """Test creating invoice with many positions."""
+        mock, captured = mock_api_with_request_capture
+
+        positions = [
+            {"name": f"Item {i}", "price": float(i * 10), "is_product": i % 2 == 0}
+            for i in range(12)
+        ]
+        await api_client.create_invoice(positions=positions)
+
+        assert len(captured) == 1
+        payload_positions = captured[0]["content"]["positions"]
+        assert len(payload_positions) == 12
+
+        # Verify alternating product/service
+        assert payload_positions[0]["catalog_type"] == "P"  # i=0, even
+        assert payload_positions[1]["catalog_type"] == "S"  # i=1, odd
+
+        await api_client.close()
+
+    async def test_create_invoice_unicode_text(
+        self, api_client, mock_api_with_request_capture
+    ):
+        """Test creating invoice with unicode characters."""
+        mock, captured = mock_api_with_request_capture
+
+        await api_client.create_invoice(
+            positions=[{"name": "Beratung fur Geschaftskunden", "price": 200.00}],
+            title="Rechnung Nr. 2024/01",
+            introduction="Sehr geehrte Damen und Herren",
+            conditions="Zahlbar innert 30 Tagen",
+        )
+
+        assert len(captured) == 1
+        payload = captured[0]["content"]
+        assert payload["positions"][0]["name"] == "Beratung fur Geschaftskunden"
+        assert payload["texts"][0]["title"] == "Rechnung Nr. 2024/01"
+
+        await api_client.close()
+
+    async def test_update_invoice_period_fields(
+        self, api_client, mock_api_with_request_capture
+    ):
+        """Test updating invoice with period fields."""
+        mock, captured = mock_api_with_request_capture
+
+        await api_client.update_invoice(
+            invoice_id=10,
+            period_from="2024-02-01",
+            period_to="2024-02-28",
+            period_text="February services",
+        )
+
+        assert len(captured) == 1
+        payload = captured[0]["content"]
+        assert payload["period_from"] == "2024-02-01"
+        assert payload["period_to"] == "2024-02-28"
+        assert payload["period_text"] == "February services"
+
+        await api_client.close()
+
+    async def test_update_invoice_due_date(
+        self, api_client, mock_api_with_request_capture
+    ):
+        """Test updating invoice due date."""
+        mock, captured = mock_api_with_request_capture
+
+        await api_client.update_invoice(
+            invoice_id=10,
+            due="2024-03-15",
+        )
+
+        assert len(captured) == 1
+        payload = captured[0]["content"]
+        assert payload["due"] == "2024-03-15"
+
+        await api_client.close()
+
+    async def test_update_invoice_texts(
+        self, api_client, mock_api_with_request_capture
+    ):
+        """Test updating invoice text fields."""
+        mock, captured = mock_api_with_request_capture
+
+        await api_client.update_invoice(
+            invoice_id=10,
+            title="Updated Title",
+            introduction="Updated Intro",
+        )
+
+        assert len(captured) == 1
+        payload = captured[0]["content"]
+        assert payload["texts"][0]["status"] == "D"
+        assert payload["texts"][0]["title"] == "Updated Title"
+        assert payload["texts"][0]["introduction"] == "Updated Intro"
+
+        await api_client.close()
+
+    async def test_update_invoice_empty_payload(
+        self, api_client, mock_api_with_request_capture
+    ):
+        """Test updating invoice with no fields sends empty payload."""
+        mock, captured = mock_api_with_request_capture
+
+        await api_client.update_invoice(invoice_id=10)
+
+        assert len(captured) == 1
+        payload = captured[0]["content"]
+        assert payload == {}
 
         await api_client.close()
