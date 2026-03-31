@@ -1,4 +1,4 @@
-"""MCP server for Smallinvoice offer management."""
+"""MCP server for Smallinvoice offer and invoice management."""
 
 import argparse
 import asyncio
@@ -55,7 +55,7 @@ async def list_resources() -> list[Resource]:
         Resource(
             uri="config://business",
             name="Business Configuration",
-            description="Company info, offer defaults, and writing style rules for Thread IT",
+            description="Company info, offer/invoice defaults, and writing style rules for Thread IT",
         )
     ]
 
@@ -268,6 +268,225 @@ async def list_tools() -> list[Tool]:
                 "required": ["offer_id"],
             },
         ),
+        Tool(
+            name="list_invoices",
+            description="List invoices from Smallinvoice with optional search query",
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "query": {
+                        "type": "string",
+                        "description": "Optional search query to filter invoices",
+                    },
+                    "limit": {
+                        "type": "integer",
+                        "description": "Maximum number of invoices to return (default: 20, max: 200)",
+                        "default": 20,
+                    },
+                },
+                "required": [],
+            },
+        ),
+        Tool(
+            name="get_invoice",
+            description="Get details of a specific invoice by ID",
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "invoice_id": {
+                        "type": "integer",
+                        "description": "The ID of the invoice to retrieve",
+                    },
+                },
+                "required": ["invoice_id"],
+            },
+        ),
+        Tool(
+            name="create_invoice",
+            description="Create a new invoice with positions. All invoices are created with a default contact and should be reassigned manually in Smallinvoice.",
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "positions": {
+                        "type": "array",
+                        "description": "List of position items for the invoice",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "name": {
+                                    "type": "string",
+                                    "description": "Position name/title",
+                                },
+                                "description": {
+                                    "type": "string",
+                                    "description": "Detailed description of the position",
+                                },
+                                "price": {
+                                    "type": "number",
+                                    "description": "Price per unit in the invoice currency",
+                                },
+                                "amount": {
+                                    "type": "number",
+                                    "description": "Quantity/amount (default: 1)",
+                                    "default": 1,
+                                },
+                                "vat": {
+                                    "type": "number",
+                                    "description": "VAT rate in percent (default: 0 - company not VAT registered)",
+                                    "default": 0,
+                                },
+                                "is_product": {
+                                    "type": "boolean",
+                                    "description": "Set to true for products/hardware (uses piece unit), false for services (uses hour unit)",
+                                },
+                            },
+                            "required": ["name", "price"],
+                        },
+                    },
+                    "date": {
+                        "type": "string",
+                        "description": "Invoice date in YYYY-MM-DD format (default: today)",
+                    },
+                    "due": {
+                        "type": "string",
+                        "description": "Due date in YYYY-MM-DD format (default: 30 days from now)",
+                    },
+                    "currency": {
+                        "type": "string",
+                        "description": "Currency code (default: CHF)",
+                        "default": "CHF",
+                    },
+                    "language": {
+                        "type": "string",
+                        "description": "Language code: de, en, es, fr, it (default: de)",
+                        "default": "de",
+                    },
+                    "period_from": {
+                        "type": "string",
+                        "description": "Service period start date in YYYY-MM-DD format",
+                    },
+                    "period_to": {
+                        "type": "string",
+                        "description": "Service period end date in YYYY-MM-DD format",
+                    },
+                    "period_text": {
+                        "type": "string",
+                        "description": "Service/delivery period description text",
+                    },
+                    "title": {
+                        "type": "string",
+                        "description": "Document title",
+                    },
+                    "introduction": {
+                        "type": "string",
+                        "description": "Introduction text shown at the beginning of the invoice",
+                    },
+                    "conditions": {
+                        "type": "string",
+                        "description": "Terms and conditions text",
+                    },
+                    "notes": {
+                        "type": "string",
+                        "description": "Internal notes (not shown to customer)",
+                    },
+                },
+                "required": ["positions"],
+            },
+        ),
+        Tool(
+            name="update_invoice",
+            description="Update an existing invoice. Only provided fields will be updated.",
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "invoice_id": {
+                        "type": "integer",
+                        "description": "The ID of the invoice to update",
+                    },
+                    "positions": {
+                        "type": "array",
+                        "description": "Updated list of positions (replaces all existing positions)",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "name": {
+                                    "type": "string",
+                                    "description": "Position name/title",
+                                },
+                                "description": {
+                                    "type": "string",
+                                    "description": "Detailed description",
+                                },
+                                "price": {
+                                    "type": "number",
+                                    "description": "Price per unit",
+                                },
+                                "amount": {
+                                    "type": "number",
+                                    "description": "Quantity/amount",
+                                    "default": 1,
+                                },
+                                "vat": {
+                                    "type": "number",
+                                    "description": "VAT rate in percent (default: 0)",
+                                    "default": 0,
+                                },
+                                "is_product": {
+                                    "type": "boolean",
+                                    "description": "Set to true for products/hardware (uses piece unit), false for services (uses hour unit)",
+                                },
+                            },
+                            "required": ["name", "price"],
+                        },
+                    },
+                    "date": {
+                        "type": "string",
+                        "description": "Invoice date in YYYY-MM-DD format",
+                    },
+                    "due": {
+                        "type": "string",
+                        "description": "Due date in YYYY-MM-DD format",
+                    },
+                    "currency": {
+                        "type": "string",
+                        "description": "Currency code",
+                    },
+                    "language": {
+                        "type": "string",
+                        "description": "Language code: de, en, es, fr, it",
+                    },
+                    "period_from": {
+                        "type": "string",
+                        "description": "Service period start date in YYYY-MM-DD format",
+                    },
+                    "period_to": {
+                        "type": "string",
+                        "description": "Service period end date in YYYY-MM-DD format",
+                    },
+                    "period_text": {
+                        "type": "string",
+                        "description": "Service/delivery period description text",
+                    },
+                    "title": {
+                        "type": "string",
+                        "description": "Document title",
+                    },
+                    "introduction": {
+                        "type": "string",
+                        "description": "Introduction text",
+                    },
+                    "conditions": {
+                        "type": "string",
+                        "description": "Terms and conditions text",
+                    },
+                    "notes": {
+                        "type": "string",
+                        "description": "Internal notes",
+                    },
+                },
+                "required": ["invoice_id"],
+            },
+        ),
     ]
 
 
@@ -361,6 +580,99 @@ async def call_tool(name: str, arguments: dict[str, Any]) -> list[TextContent]:
                     f"Number: {offer.get('number')}\n"
                     f"Total: {offer.get('currency')} {offer.get('total')}\n\n"
                     f"Full details:\n{json.dumps(offer, indent=2)}",
+                )
+            ]
+
+        elif name == "list_invoices":
+            result = await client.list_invoices(
+                query=arguments.get("query"),
+                limit=arguments.get("limit", 20),
+            )
+            invoices = result.get("items", [])
+            formatted = []
+            for invoice in invoices:
+                formatted.append(
+                    {
+                        "id": invoice.get("id"),
+                        "number": invoice.get("number"),
+                        "contact_name": invoice.get("contact_name"),
+                        "date": invoice.get("date"),
+                        "due": invoice.get("due"),
+                        "total": invoice.get("total"),
+                        "total_paid": invoice.get("total_paid"),
+                        "currency": invoice.get("currency"),
+                        "status": invoice.get("status"),
+                    }
+                )
+            return [
+                TextContent(
+                    type="text",
+                    text=json.dumps(
+                        {"invoices": formatted, "total_count": len(formatted)}, indent=2
+                    ),
+                )
+            ]
+
+        elif name == "get_invoice":
+            invoice_id = arguments["invoice_id"]
+            result = await client.get_invoice(invoice_id)
+            invoice = result.get("item", {})
+            return [TextContent(type="text", text=json.dumps(invoice, indent=2))]
+
+        elif name == "create_invoice":
+            result = await client.create_invoice(
+                positions=arguments["positions"],
+                date=arguments.get("date"),
+                due=arguments.get("due"),
+                currency=arguments.get("currency", "CHF"),
+                language=arguments.get("language", "de"),
+                period_from=arguments.get("period_from"),
+                period_to=arguments.get("period_to"),
+                period_text=arguments.get("period_text"),
+                title=arguments.get("title"),
+                introduction=arguments.get("introduction"),
+                conditions=arguments.get("conditions"),
+                notes=arguments.get("notes"),
+            )
+            invoice = result.get("item", {})
+            return [
+                TextContent(
+                    type="text",
+                    text=f"Invoice created successfully!\n\n"
+                    f"ID: {invoice.get('id')}\n"
+                    f"Number: {invoice.get('number')}\n"
+                    f"Total: {invoice.get('currency')} {invoice.get('total')}\n"
+                    f"Status: {invoice.get('status')}\n\n"
+                    f"Full details:\n{json.dumps(invoice, indent=2)}",
+                )
+            ]
+
+        elif name == "update_invoice":
+            invoice_id = arguments.pop("invoice_id")
+            result = await client.update_invoice(
+                invoice_id=invoice_id,
+                positions=arguments.get("positions"),
+                date=arguments.get("date"),
+                due=arguments.get("due"),
+                currency=arguments.get("currency"),
+                language=arguments.get("language"),
+                period_from=arguments.get("period_from"),
+                period_to=arguments.get("period_to"),
+                period_text=arguments.get("period_text"),
+                title=arguments.get("title"),
+                introduction=arguments.get("introduction"),
+                conditions=arguments.get("conditions"),
+                notes=arguments.get("notes"),
+            )
+            invoice = result.get("item", {})
+            return [
+                TextContent(
+                    type="text",
+                    text=f"Invoice updated successfully!\n\n"
+                    f"ID: {invoice.get('id')}\n"
+                    f"Number: {invoice.get('number')}\n"
+                    f"Total: {invoice.get('currency')} {invoice.get('total')}\n\n"
+                    f"Full details:\n{json.dumps(invoice, indent=2)}",
                 )
             ]
 

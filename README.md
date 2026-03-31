@@ -1,15 +1,22 @@
 # Smallinvoice MCP Server
 
-An MCP (Model Context Protocol) server that enables Claude Code to create and manage offers in [Smallinvoice](https://www.smallinvoice.ch/).
+An MCP (Model Context Protocol) server that enables Claude Code to create and manage offers and invoices in [Smallinvoice](https://www.smallinvoice.ch/).
 
 ## Features
 
+### Offers
 - **list_offers** - List and search existing offers
 - **get_offer** - Get details of a specific offer
 - **create_offer** - Create new offers with positions
 - **update_offer** - Update existing offers
 
-All offers are created with a default contact ID for data protection. You manually reassign them to the actual customer in the Smallinvoice UI.
+### Invoices
+- **list_invoices** - List and search existing invoices
+- **get_invoice** - Get details of a specific invoice
+- **create_invoice** - Create new invoices with positions and service periods
+- **update_invoice** - Update existing invoices
+
+All offers and invoices are created with a default contact ID for data protection. You manually reassign them to the actual customer in the Smallinvoice UI.
 
 ## Installation
 
@@ -35,8 +42,8 @@ The server requires the following environment variables:
 |----------|-------------|
 | `SMALLINVOICE_CLIENT_ID` | Your Smallinvoice API client ID |
 | `SMALLINVOICE_CLIENT_SECRET` | Your Smallinvoice API client secret |
-| `SMALLINVOICE_DEFAULT_CONTACT_ID` | Default contact ID for new offers |
-| `SMALLINVOICE_DEFAULT_ADDRESS_ID` | Default address ID for new offers |
+| `SMALLINVOICE_DEFAULT_CONTACT_ID` | Default contact ID for new offers/invoices |
+| `SMALLINVOICE_DEFAULT_ADDRESS_ID` | Default address ID for new offers/invoices |
 
 ### Using 1Password CLI
 
@@ -51,7 +58,7 @@ SMALLINVOICE_CLIENT_SECRET="op://<vault>/smallinvoice/client_secret"
 
 1. Log in to your Smallinvoice account
 2. Go to **Home** > **Users** > **API V2**
-3. Create a new client with the `offer` scope
+3. Create a new client with the `offer invoice` scope
 4. Copy the Client ID and Client Secret
 
 ## Usage with Claude Code
@@ -109,7 +116,7 @@ claude mcp add smallinvoice --transport stdio -- python -m smallinvoice_mcp.serv
 
 ## Example Usage
 
-Once configured, you can ask Claude to create offers using natural language:
+Once configured, you can ask Claude to create offers and invoices using natural language:
 
 ```
 Create an offer for M365 Business Premium setup including:
@@ -118,7 +125,14 @@ Create an offer for M365 Business Premium setup including:
 - Conditional Access setup (1.5 hours at 180 CHF/hour)
 ```
 
-Claude will use the `create_offer` tool to generate the offer with appropriate positions.
+```
+Create an invoice for January IT support:
+- Remote support (8 hours at 150 CHF/hour)
+- On-site visit (3 hours at 180 CHF/hour)
+Service period: 2024-01-01 to 2024-01-31, due in 30 days
+```
+
+Claude will use the appropriate tool to generate the offer or invoice with positions.
 
 ## Development
 
@@ -210,6 +224,53 @@ Update an existing offer.
 **Parameters:**
 - `offer_id` (integer, required): The offer ID to update
 - All other parameters from `create_offer` are optional
+
+### list_invoices
+
+List invoices with optional search.
+
+**Parameters:**
+- `query` (string, optional): Search query
+- `limit` (integer, optional): Max results (default: 20, max: 200)
+
+### get_invoice
+
+Get details of a specific invoice.
+
+**Parameters:**
+- `invoice_id` (integer, required): The invoice ID
+
+### create_invoice
+
+Create a new invoice.
+
+**Parameters:**
+- `positions` (array, required): List of position objects
+  - `name` (string, required): Position name
+  - `price` (number, required): Price per unit
+  - `description` (string, optional): Description
+  - `amount` (number, optional): Quantity (default: 1)
+  - `vat` (number, optional): VAT rate (default: 0)
+  - `is_product` (boolean, optional): True for products (piece unit), false for services (hour unit)
+- `date` (string, optional): Invoice date (YYYY-MM-DD, default: today)
+- `due` (string, optional): Due date (YYYY-MM-DD, default: 30 days from now)
+- `currency` (string, optional): Currency code (default: CHF)
+- `language` (string, optional): Language code (default: de)
+- `period_from` (string, optional): Service period start date (YYYY-MM-DD)
+- `period_to` (string, optional): Service period end date (YYYY-MM-DD)
+- `period_text` (string, optional): Service/delivery period description
+- `title` (string, optional): Document title
+- `introduction` (string, optional): Introduction text
+- `conditions` (string, optional): Terms and conditions
+- `notes` (string, optional): Internal notes
+
+### update_invoice
+
+Update an existing invoice.
+
+**Parameters:**
+- `invoice_id` (integer, required): The invoice ID to update
+- All other parameters from `create_invoice` are optional
 
 ## License
 
