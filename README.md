@@ -69,7 +69,7 @@ Start the server manually with 1Password credentials, then connect Claude Code v
 
 1. Start the server:
    ```bash
-   op run --env-file=.env -- python -m smallinvoice_mcp.server --http
+   op run --env-file=.env -- uv run python -m smallinvoice_mcp.server --http
    ```
 
 2. Add to your `.mcp.json`:
@@ -159,10 +159,10 @@ python -m smallinvoice_mcp.server
 **HTTP/SSE mode (standalone server):**
 ```bash
 # Start server with 1Password CLI to inject credentials
-op run --env-file=.env -- python -m smallinvoice_mcp.server --http
+op run --env-file=.env -- uv run python -m smallinvoice_mcp.server --http
 
 # Or with explicit environment variables
-python -m smallinvoice_mcp.server --http --host 127.0.0.1 --port 8000
+uv run python -m smallinvoice_mcp.server --http --host 127.0.0.1 --port 8000
 ```
 
 The HTTP server exposes:
