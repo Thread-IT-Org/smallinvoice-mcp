@@ -86,7 +86,7 @@ class TestOAuthTokenFlow:
                 return_value=Response(200, json={"items": [], "pagination": {}})
             )
             await api_client.list_offers()
-        assert captured["body"]["scope"] == "offer invoice"
+        assert captured["body"]["scope"] == "contact offer invoice"
         assert captured["body"]["grant_type"] == "client_credentials"
         assert captured["body"]["client_id"] == "test_client_id"
         await api_client.close()

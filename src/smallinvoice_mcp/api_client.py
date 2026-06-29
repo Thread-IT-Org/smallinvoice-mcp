@@ -21,7 +21,7 @@ class SmallInvoiceClient:
 
     BASE_URL = "https://api.smallinvoice.com/v2"
     TOKEN_ENDPOINT = f"{BASE_URL}/auth/access-tokens"
-    SCOPE = "offer invoice"
+    SCOPE = "contact offer invoice"
 
     def __init__(
         self,
@@ -29,6 +29,8 @@ class SmallInvoiceClient:
         client_secret: str | None = None,
         default_contact_id: int | None = None,
         default_address_id: int | None = None,
+        default_isr_id: int | None = None,
+        default_isr_position: str | None = None,
     ):
         self.client_id = client_id or os.environ.get("SMALLINVOICE_CLIENT_ID")
         self.client_secret = client_secret or os.environ.get("SMALLINVOICE_CLIENT_SECRET")
@@ -37,6 +39,13 @@ class SmallInvoiceClient:
         )
         self.default_address_id = default_address_id or int(
             os.environ.get("SMALLINVOICE_DEFAULT_ADDRESS_ID", "0")
+        )
+        # Default QR/ISR payment slip applied to new invoices (e.g. QR-bill).
+        self.default_isr_id = default_isr_id or int(
+            os.environ.get("SMALLINVOICE_DEFAULT_ISR_ID", "0")
+        )
+        self.default_isr_position = default_isr_position or os.environ.get(
+            "SMALLINVOICE_DEFAULT_ISR_POSITION", "L"
         )
 
         if not self.client_id or not self.client_secret:
@@ -66,25 +75,46 @@ class SmallInvoiceClient:
         return self._token.access_token
 
     async def _refresh_token(self) -> None:
-        """Get a new access token using client credentials."""
-        client = await self._get_http_client()
-        response = await client.post(
-            self.TOKEN_ENDPOINT,
-            json={
-                "grant_type": "client_credentials",
-                "client_id": self.client_id,
-                "client_secret": self.client_secret,
-                "scope": self.SCOPE,
-            },
-            headers={"Content-Type": "application/json"},
-        )
-        response.raise_for_status()
-        data = response.json()
+        """Get a new access token using client credentials.
 
-        self._token = TokenInfo(
-            access_token=data["access_token"],
-            expires_at=time.time() + data["expires_in"],
-        )
+        Tries the full scope first; if the credential is not authorized for it
+        (e.g. missing the ``contact`` scope), falls back to the narrower
+        ``offer invoice`` scope so invoicing keeps working even when contact
+        lookups are unavailable.
+        """
+        client = await self._get_http_client()
+
+        scope_candidates = [self.SCOPE]
+        if "offer invoice" not in scope_candidates:
+            scope_candidates.append("offer invoice")
+
+        last_error: Exception | None = None
+        for scope in scope_candidates:
+            response = await client.post(
+                self.TOKEN_ENDPOINT,
+                json={
+                    "grant_type": "client_credentials",
+                    "client_id": self.client_id,
+                    "client_secret": self.client_secret,
+                    "scope": scope,
+                },
+                headers={"Content-Type": "application/json"},
+            )
+            try:
+                response.raise_for_status()
+            except httpx.HTTPStatusError as exc:
+                last_error = exc
+                continue
+
+            data = response.json()
+            self._token = TokenInfo(
+                access_token=data["access_token"],
+                expires_at=time.time() + data["expires_in"],
+            )
+            return
+
+        # Every scope candidate failed - surface the last error.
+        raise last_error
 
     async def _request(
         self,
@@ -129,6 +159,62 @@ class SmallInvoiceClient:
                 "unit_id": 7 if is_product else 1,
             })
         return built
+
+    async def list_contacts(
+        self,
+        query: str | None = None,
+        limit: int = 20,
+        offset: int = 0,
+    ) -> dict[str, Any]:
+        """List contacts with optional search query.
+
+        Args:
+            query: Full text search query (e.g. customer name)
+            limit: Number of results (1-200)
+            offset: Pagination offset
+
+        Returns:
+            API response with items list (each including addresses)
+        """
+        params: dict[str, Any] = {
+            "limit": min(limit, 200),
+            "offset": offset,
+            "with": "addresses",
+        }
+        if query:
+            params["q"] = query
+
+        return await self._request("GET", "/contacts", params=params)
+
+    async def list_isrs(self) -> dict[str, Any]:
+        """List configured ISR / QR payment slips (Einzahlungsscheine).
+
+        Returns:
+            API response with the available payment slips and their ids
+        """
+        return await self._request("GET", "/receivables/configuration/isrs")
+
+    async def _resolve_main_address_id(self, contact_id: int) -> int | None:
+        """Return the main address id for a contact, or the first one found.
+
+        Used so callers only need to pass a contact_id; the matching invoice
+        address is looked up automatically. Returns None if it cannot be
+        determined (caller then falls back to the configured default).
+        """
+        try:
+            res = await self._request(
+                "GET", f"/contacts/{contact_id}/addresses"
+            )
+        except Exception:
+            return None
+
+        items = res.get("items", [])
+        if not items:
+            return None
+        for address in items:
+            if address.get("main") or address.get("is_main") or address.get("default"):
+                return address.get("id")
+        return items[0].get("id")
 
     async def list_offers(
         self,
@@ -352,6 +438,8 @@ class SmallInvoiceClient:
         notes: str | None = None,
         contact_id: int | None = None,
         contact_address_id: int | None = None,
+        isr_id: int | None = None,
+        isr_position: str | None = None,
     ) -> dict[str, Any]:
         """Create a new invoice.
 
@@ -368,8 +456,14 @@ class SmallInvoiceClient:
             introduction: Introduction text
             conditions: Conditions text
             notes: Internal notes
-            contact_id: Contact ID (uses default if not provided)
-            contact_address_id: Contact address ID (uses default if not provided)
+            contact_id: Contact ID (uses default if not provided). When given
+                without contact_address_id, the contact's main address is
+                resolved automatically.
+            contact_address_id: Contact address ID (auto-resolved from
+                contact_id, else the configured default)
+            isr_id: QR/ISR payment slip id (defaults to the configured
+                SMALLINVOICE_DEFAULT_ISR_ID so new invoices carry the QR slip)
+            isr_position: Where to render the payment slip (default "L")
 
         Returns:
             API response with created invoice
@@ -381,15 +475,29 @@ class SmallInvoiceClient:
         if due is None:
             due = (datetime.now() + timedelta(days=30)).strftime("%Y-%m-%d")
 
+        # Resolve the invoice address: prefer an explicit one, else the main
+        # address of the chosen contact, else the configured default.
+        resolved_address_id = contact_address_id
+        if not resolved_address_id and contact_id:
+            resolved_address_id = await self._resolve_main_address_id(contact_id)
+        if not resolved_address_id:
+            resolved_address_id = self.default_address_id
+
         payload: dict[str, Any] = {
             "contact_id": contact_id or self.default_contact_id,
-            "contact_address_id": contact_address_id or self.default_address_id,
+            "contact_address_id": resolved_address_id,
             "date": date,
             "due": due,
             "currency": currency,
             "language": language,
             "positions": self._build_positions(positions),
         }
+
+        # Attach the QR/ISR payment slip (defaults to the configured one).
+        resolved_isr_id = isr_id if isr_id is not None else self.default_isr_id
+        if resolved_isr_id:
+            payload["isr_id"] = resolved_isr_id
+            payload["isr_position"] = isr_position or self.default_isr_position
 
         if period_from is not None:
             payload["period_from"] = period_from
@@ -429,6 +537,10 @@ class SmallInvoiceClient:
         introduction: str | None = None,
         conditions: str | None = None,
         notes: str | None = None,
+        contact_id: int | None = None,
+        contact_address_id: int | None = None,
+        isr_id: int | None = None,
+        isr_position: str | None = None,
     ) -> dict[str, Any]:
         """Update an existing invoice.
 
@@ -446,6 +558,11 @@ class SmallInvoiceClient:
             introduction: Introduction text
             conditions: Conditions text
             notes: Internal notes
+            contact_id: Reassign the invoice to this contact. When given
+                without contact_address_id, the main address is resolved.
+            contact_address_id: Reassign the invoice address
+            isr_id: Attach this QR/ISR payment slip
+            isr_position: Where to render the payment slip (default "L")
 
         Returns:
             API response with updated invoice
@@ -471,6 +588,20 @@ class SmallInvoiceClient:
             payload["period_text"] = period_text
         if notes is not None:
             payload["notes"] = notes
+
+        if contact_id is not None:
+            payload["contact_id"] = contact_id
+            if contact_address_id is None:
+                contact_address_id = await self._resolve_main_address_id(contact_id)
+        if contact_address_id is not None:
+            payload["contact_address_id"] = contact_address_id
+
+        # Attach a QR/ISR payment slip only when explicitly requested on update.
+        if isr_id is not None:
+            payload["isr_id"] = isr_id
+            payload["isr_position"] = isr_position or self.default_isr_position
+        elif isr_position is not None:
+            payload["isr_position"] = isr_position
 
         # Add texts if any text field is provided
         if title is not None or introduction is not None or conditions is not None:

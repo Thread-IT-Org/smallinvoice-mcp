@@ -16,7 +16,19 @@ An MCP (Model Context Protocol) server that enables Claude Code to create and ma
 - **create_invoice** - Create new invoices with positions and service periods
 - **update_invoice** - Update existing invoices
 
-All offers and invoices are created with a default contact ID for data protection. You manually reassign them to the actual customer in the Smallinvoice UI.
+### Contacts & payment slips
+- **list_contacts** - Search contacts (customers) by name to find a `contact_id`
+- **list_isrs** - List configured QR/ISR payment slips (e.g. QR-bill) with their ids
+
+Pass `contact_id` to `create_invoice`/`update_invoice` to assign the customer directly
+(the main address is resolved automatically). The configured QR/ISR payment slip
+(`SMALLINVOICE_DEFAULT_ISR_ID`) is attached to new invoices automatically, so no manual
+reassignment or QR setup is needed in the Smallinvoice UI. Omit `contact_id` to fall back
+to the default contact.
+
+> Looking up contacts requires the API credential to include the `contact` OAuth scope.
+> If it is not granted, the client falls back to the `offer invoice` scope and invoicing
+> still works, but `list_contacts` will be unavailable.
 
 ## Installation
 
@@ -44,6 +56,8 @@ The server requires the following environment variables:
 | `SMALLINVOICE_CLIENT_SECRET` | Your Smallinvoice API client secret |
 | `SMALLINVOICE_DEFAULT_CONTACT_ID` | Default contact ID for new offers/invoices |
 | `SMALLINVOICE_DEFAULT_ADDRESS_ID` | Default address ID for new offers/invoices |
+| `SMALLINVOICE_DEFAULT_ISR_ID` | (Optional) QR/ISR payment slip id attached to new invoices automatically |
+| `SMALLINVOICE_DEFAULT_ISR_POSITION` | (Optional) Payment slip position, default `L` |
 
 ### Using 1Password CLI
 

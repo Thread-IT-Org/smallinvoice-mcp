@@ -302,8 +302,42 @@ async def list_tools() -> list[Tool]:
             },
         ),
         Tool(
+            name="list_contacts",
+            description="Search contacts (customers) by name to find the contact_id and address needed to assign an invoice or offer.",
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "query": {
+                        "type": "string",
+                        "description": "Search query, e.g. the customer name",
+                    },
+                    "limit": {
+                        "type": "integer",
+                        "description": "Maximum number of contacts to return (default: 20, max: 200)",
+                        "default": 20,
+                    },
+                },
+                "required": [],
+            },
+        ),
+        Tool(
+            name="list_isrs",
+            description="List configured QR/ISR payment slips (e.g. QR-bill) with their ids, for use as isr_id on invoices.",
+            inputSchema={
+                "type": "object",
+                "properties": {},
+                "required": [],
+            },
+        ),
+        Tool(
             name="create_invoice",
-            description="Create a new invoice with positions. All invoices are created with a default contact and should be reassigned manually in Smallinvoice.",
+            description=(
+                "Create a new invoice with positions. Pass contact_id to assign the "
+                "customer directly (the main address is resolved automatically); omit "
+                "it to fall back to the default contact. The configured QR/ISR payment "
+                "slip (e.g. QR-bill) is attached automatically unless isr_id is "
+                "overridden. Use list_contacts to look up a contact_id by name."
+            ),
             inputSchema={
                 "type": "object",
                 "properties": {
@@ -388,6 +422,22 @@ async def list_tools() -> list[Tool]:
                     "notes": {
                         "type": "string",
                         "description": "Internal notes (not shown to customer)",
+                    },
+                    "contact_id": {
+                        "type": "integer",
+                        "description": "Customer contact ID to assign the invoice to (look up via list_contacts). Defaults to the configured default contact.",
+                    },
+                    "contact_address_id": {
+                        "type": "integer",
+                        "description": "Specific contact address ID. Optional - auto-resolved from contact_id when omitted.",
+                    },
+                    "isr_id": {
+                        "type": "integer",
+                        "description": "QR/ISR payment slip ID. Defaults to the configured QR-bill; pass to override. Use list_isrs to see options.",
+                    },
+                    "isr_position": {
+                        "type": "string",
+                        "description": "Payment slip position (default: L)",
                     },
                 },
                 "required": ["positions"],
@@ -482,6 +532,22 @@ async def list_tools() -> list[Tool]:
                     "notes": {
                         "type": "string",
                         "description": "Internal notes",
+                    },
+                    "contact_id": {
+                        "type": "integer",
+                        "description": "Reassign the invoice to this customer contact ID (look up via list_contacts). The main address is resolved automatically.",
+                    },
+                    "contact_address_id": {
+                        "type": "integer",
+                        "description": "Specific contact address ID. Optional - auto-resolved from contact_id when omitted.",
+                    },
+                    "isr_id": {
+                        "type": "integer",
+                        "description": "Attach this QR/ISR payment slip ID (use list_isrs to see options).",
+                    },
+                    "isr_position": {
+                        "type": "string",
+                        "description": "Payment slip position (default: L)",
                     },
                 },
                 "required": ["invoice_id"],
@@ -619,6 +685,52 @@ async def call_tool(name: str, arguments: dict[str, Any]) -> list[TextContent]:
             invoice = result.get("item", {})
             return [TextContent(type="text", text=json.dumps(invoice, indent=2))]
 
+        elif name == "list_contacts":
+            result = await client.list_contacts(
+                query=arguments.get("query"),
+                limit=arguments.get("limit", 20),
+            )
+            contacts = result.get("items", [])
+            formatted = []
+            for contact in contacts:
+                addresses = [
+                    {
+                        "id": addr.get("id"),
+                        "street": addr.get("street"),
+                        "city": addr.get("city"),
+                        "postcode": addr.get("postcode"),
+                    }
+                    for addr in contact.get("addresses", [])
+                ]
+                formatted.append(
+                    {
+                        "id": contact.get("id"),
+                        "name": contact.get("name"),
+                        "type": contact.get("type"),
+                        "main_address_id": contact.get("main_address_id"),
+                        "addresses": addresses,
+                    }
+                )
+            return [
+                TextContent(
+                    type="text",
+                    text=json.dumps(
+                        {"contacts": formatted, "total_count": len(formatted)},
+                        indent=2,
+                        ensure_ascii=False,
+                    ),
+                )
+            ]
+
+        elif name == "list_isrs":
+            result = await client.list_isrs()
+            return [
+                TextContent(
+                    type="text",
+                    text=json.dumps(result.get("items", result), indent=2, ensure_ascii=False),
+                )
+            ]
+
         elif name == "create_invoice":
             result = await client.create_invoice(
                 positions=arguments["positions"],
@@ -633,6 +745,10 @@ async def call_tool(name: str, arguments: dict[str, Any]) -> list[TextContent]:
                 introduction=arguments.get("introduction"),
                 conditions=arguments.get("conditions"),
                 notes=arguments.get("notes"),
+                contact_id=arguments.get("contact_id"),
+                contact_address_id=arguments.get("contact_address_id"),
+                isr_id=arguments.get("isr_id"),
+                isr_position=arguments.get("isr_position"),
             )
             invoice = result.get("item", {})
             return [
@@ -663,6 +779,10 @@ async def call_tool(name: str, arguments: dict[str, Any]) -> list[TextContent]:
                 introduction=arguments.get("introduction"),
                 conditions=arguments.get("conditions"),
                 notes=arguments.get("notes"),
+                contact_id=arguments.get("contact_id"),
+                contact_address_id=arguments.get("contact_address_id"),
+                isr_id=arguments.get("isr_id"),
+                isr_position=arguments.get("isr_position"),
             )
             invoice = result.get("item", {})
             return [
