@@ -169,9 +169,9 @@ class TestContactAndIsrListing:
 
             assert res["items"][0]["id"] == 1
             assert res["items"][0]["name"] == "Beispiel Raum GmbH"
-            # query and addresses expansion are passed through
+            # query is passed through; no invalid `with` key is sent
             assert route.calls.last.request.url.params["q"] == "Raum"
-            assert route.calls.last.request.url.params["with"] == "addresses"
+            assert "with" not in route.calls.last.request.url.params
             await client.close()
 
     async def test_list_isrs(self, mock_env):
@@ -201,17 +201,33 @@ class TestContactAndIsrListing:
             await client.close()
 
 
-class TestTokenScopeFallback:
-    """The token request falls back to the narrower scope when needed."""
+def _invalid_scopes_response(invalid):
+    """Build a smallinvoice token error flagging the given scopes as invalid."""
+    hint = "Invalid scopes: [" + ", ".join(f"`{s}`" for s in invalid) + "]"
+    return Response(
+        400,
+        json={
+            "code": 12,
+            "message": "Some of the requested scopes are invalid, unknown, or malformed",
+            "meta": {"error_type": "invalid_scopes", "hint": hint},
+        },
+    )
 
-    async def test_falls_back_to_offer_invoice_scope(self, mock_env):
+
+class TestTokenScopeNegotiation:
+    """The token request drops scopes the credential is not authorized for."""
+
+    async def test_drops_unauthorized_scopes_and_retries(self, mock_env):
+        # contact + configuration are not enabled on the credential.
         scopes = []
 
         def token_handler(request):
             scope = json.loads(request.content)["scope"]
             scopes.append(scope)
-            if scope == "contact offer invoice":
-                return Response(403, json={"error": "insufficient_scope"})
+            requested = set(scope.split())
+            invalid = requested & {"contact", "configuration"}
+            if invalid:
+                return _invalid_scopes_response(invalid)
             return Response(200, json=TOKEN)
 
         with respx.mock(assert_all_called=False) as mock:
@@ -222,11 +238,38 @@ class TestTokenScopeFallback:
             client = SmallInvoiceClient()
             await client.list_invoices()
 
-            assert scopes == ["contact offer invoice", "offer invoice"]
+            assert scopes == ["configuration contact offer invoice", "offer invoice"]
             assert client._token.access_token == "t"
+            assert client.granted_scope == "offer invoice"
             await client.close()
 
-    async def test_no_fallback_when_first_scope_works(self, mock_env):
+    async def test_partial_enablement_keeps_authorized_scope(self, mock_env):
+        # Only `contact` is missing; `configuration` is enabled.
+        scopes = []
+
+        def token_handler(request):
+            scope = json.loads(request.content)["scope"]
+            scopes.append(scope)
+            if "contact" in scope.split():
+                return _invalid_scopes_response({"contact"})
+            return Response(200, json=TOKEN)
+
+        with respx.mock(assert_all_called=False) as mock:
+            mock.post(f"{BASE}/auth/access-tokens").mock(side_effect=token_handler)
+            mock.get(f"{BASE}/receivables/invoices").mock(
+                return_value=Response(200, json={"items": [], "pagination": {}})
+            )
+            client = SmallInvoiceClient()
+            await client.list_invoices()
+
+            assert scopes == [
+                "configuration contact offer invoice",
+                "configuration offer invoice",
+            ]
+            assert client.granted_scope == "configuration offer invoice"
+            await client.close()
+
+    async def test_no_retry_when_full_scope_works(self, mock_env):
         scopes = []
 
         def token_handler(request):
@@ -241,10 +284,12 @@ class TestTokenScopeFallback:
             client = SmallInvoiceClient()
             await client.list_invoices()
 
-            assert scopes == ["contact offer invoice"]  # only one attempt
+            assert scopes == ["configuration contact offer invoice"]  # one attempt
+            assert client.granted_scope == "configuration contact offer invoice"
             await client.close()
 
-    async def test_raises_when_all_scopes_fail(self, mock_env):
+    async def test_raises_when_token_fails_without_scope_hint(self, mock_env):
+        # A non-scope error (e.g. bad credentials) is surfaced, not looped.
         with respx.mock(assert_all_called=False) as mock:
             mock.post(f"{BASE}/auth/access-tokens").mock(
                 return_value=Response(401, json={"error": "invalid_client"})

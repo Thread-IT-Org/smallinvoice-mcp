@@ -1,6 +1,7 @@
 """Smallinvoice API client with OAuth2 authentication."""
 
 import os
+import re
 import time
 from dataclasses import dataclass
 from typing import Any
@@ -21,7 +22,12 @@ class SmallInvoiceClient:
 
     BASE_URL = "https://api.smallinvoice.com/v2"
     TOKEN_ENDPOINT = f"{BASE_URL}/auth/access-tokens"
-    SCOPE = "contact offer invoice"
+    # Full set of scopes we'd like; the token request drops any the credential
+    # is not authorized for (see _refresh_token). `contact` powers contact
+    # lookup/assignment, `configuration` powers list_isrs.
+    SCOPE = "configuration contact offer invoice"
+    # Minimum scopes required for core invoicing to keep working.
+    MIN_SCOPE = "offer invoice"
 
     def __init__(
         self,
@@ -55,6 +61,8 @@ class SmallInvoiceClient:
 
         self._token: TokenInfo | None = None
         self._http_client: httpx.AsyncClient | None = None
+        # Scopes actually granted on the most recent token (set on refresh).
+        self.granted_scope: str = ""
 
     async def _get_http_client(self) -> httpx.AsyncClient:
         """Get or create the HTTP client."""
@@ -74,29 +82,41 @@ class SmallInvoiceClient:
             await self._refresh_token()
         return self._token.access_token
 
+    @staticmethod
+    def _invalid_scopes(response: httpx.Response) -> set[str]:
+        """Extract scope names smallinvoice flagged as invalid/unknown.
+
+        The token endpoint reports them in a hint like
+        ``Invalid scopes: [`contact`]``; we pull the backtick-wrapped names.
+        """
+        try:
+            meta = response.json().get("meta", {})
+        except Exception:
+            return set()
+        if meta.get("error_type") != "invalid_scopes":
+            return set()
+        return set(re.findall(r"`([^`]+)`", meta.get("hint", "")))
+
     async def _refresh_token(self) -> None:
         """Get a new access token using client credentials.
 
-        Tries the full scope first; if the credential is not authorized for it
-        (e.g. missing the ``contact`` scope), falls back to the narrower
-        ``offer invoice`` scope so invoicing keeps working even when contact
-        lookups are unavailable.
+        Requests the full scope set and, if smallinvoice rejects some scopes as
+        invalid/unknown (e.g. the credential is not authorized for ``contact``),
+        drops just those and retries. This keeps core invoicing working even
+        when only a subset of scopes is enabled on the API credential.
         """
         client = await self._get_http_client()
 
-        scope_candidates = [self.SCOPE]
-        if "offer invoice" not in scope_candidates:
-            scope_candidates.append("offer invoice")
-
+        requested = self.SCOPE.split()
         last_error: Exception | None = None
-        for scope in scope_candidates:
+        while requested:
             response = await client.post(
                 self.TOKEN_ENDPOINT,
                 json={
                     "grant_type": "client_credentials",
                     "client_id": self.client_id,
                     "client_secret": self.client_secret,
-                    "scope": scope,
+                    "scope": " ".join(requested),
                 },
                 headers={"Content-Type": "application/json"},
             )
@@ -104,16 +124,22 @@ class SmallInvoiceClient:
                 response.raise_for_status()
             except httpx.HTTPStatusError as exc:
                 last_error = exc
-                continue
+                invalid = self._invalid_scopes(response)
+                remaining = [s for s in requested if s not in invalid]
+                if invalid and remaining and remaining != requested:
+                    requested = remaining
+                    continue
+                break
 
             data = response.json()
             self._token = TokenInfo(
                 access_token=data["access_token"],
                 expires_at=time.time() + data["expires_in"],
             )
+            self.granted_scope = " ".join(requested)
             return
 
-        # Every scope candidate failed - surface the last error.
+        # No scope combination produced a token - surface the last error.
         raise last_error
 
     async def _request(
@@ -137,7 +163,15 @@ class SmallInvoiceClient:
                 "Content-Type": "application/json",
             },
         )
-        response.raise_for_status()
+        try:
+            response.raise_for_status()
+        except httpx.HTTPStatusError as exc:
+            # Surface the API's explanation (smallinvoice returns details in the
+            # body) instead of a bare status line, which is otherwise opaque.
+            body = response.text
+            raise httpx.HTTPStatusError(
+                f"{exc} - {body}", request=exc.request, response=exc.response
+            ) from exc
         return response.json()
 
     def _build_positions(self, positions: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -174,12 +208,13 @@ class SmallInvoiceClient:
             offset: Pagination offset
 
         Returns:
-            API response with items list (each including addresses)
+            API response with items list. Each contact carries a
+            ``main_address_id``; full address details are fetched on demand
+            via the dedicated /contacts/{id}/addresses endpoint.
         """
         params: dict[str, Any] = {
             "limit": min(limit, 200),
             "offset": offset,
-            "with": "addresses",
         }
         if query:
             params["q"] = query
