@@ -3,6 +3,9 @@
 import argparse
 import asyncio
 import json
+import os
+import re
+import tempfile
 from typing import Any
 
 from mcp.server import Server
@@ -46,6 +49,58 @@ def get_business_config() -> dict:
     if _business_config is None:
         _business_config = load_business_config()
     return _business_config
+
+
+def default_pdf_dir() -> Path:
+    """Directory PDFs are saved to when the caller does not pass a path."""
+    configured = os.environ.get("SMALLINVOICE_PDF_DIR")
+    if configured and configured.strip():
+        return Path(configured.strip()).expanduser()
+    return Path(tempfile.gettempdir()) / "smallinvoice-pdfs"
+
+
+def sanitize_pdf_filename(name: str | None, invoice_id: int) -> str:
+    """Turn an API-suggested filename into a safe local one.
+
+    The API sends names like ``Invoice_10001.pdf``, but nothing guarantees
+    that, so directory components and characters that are awkward in a
+    filename are stripped and a ``.pdf`` suffix is enforced.
+    """
+    candidate = (name or "").replace("\\", "/").split("/")[-1].strip()
+    candidate = re.sub(r'[\x00-\x1f<>:"|?*]', "_", candidate).strip(" .")
+    if not candidate:
+        candidate = f"invoice_{invoice_id}"
+    if not candidate.lower().endswith(".pdf"):
+        candidate = f"{candidate}.pdf"
+    return candidate
+
+
+def resolve_pdf_path(output_path: str | None, filename: str) -> Path:
+    """Work out where to write the PDF, creating the directory if needed.
+
+    ``output_path`` may be a directory or a full file path; anything without
+    a ``.pdf`` suffix is treated as a directory so callers cannot accidentally
+    drop a PDF onto a path that was meant to be a folder.
+    """
+    raw = (output_path or "").strip()
+    if not raw:
+        target = default_pdf_dir() / filename
+    else:
+        candidate = Path(raw).expanduser()
+        treat_as_dir = (
+            raw.endswith(("/", os.sep))
+            or candidate.is_dir()
+            or candidate.suffix.lower() != ".pdf"
+        )
+        target = candidate / filename if treat_as_dir else candidate
+
+    if target.parent.exists() and not target.parent.is_dir():
+        raise ValueError(
+            f"Cannot save the PDF: {target.parent} exists but is not a directory"
+        )
+
+    target.parent.mkdir(parents=True, exist_ok=True)
+    return target
 
 
 @server.list_resources()
@@ -302,8 +357,60 @@ async def list_tools() -> list[Tool]:
             },
         ),
         Tool(
+            name="get_invoice_pdf",
+            description=(
+                "Download the rendered PDF of an invoice and save it locally, e.g. to "
+                "attach it to an email. Returns the absolute file path. Without "
+                "output_path the file is written to SMALLINVOICE_PDF_DIR, or a "
+                "temp folder when that is not configured."
+            ),
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "invoice_id": {
+                        "type": "integer",
+                        "description": "The ID of the invoice to download",
+                    },
+                    "output_path": {
+                        "type": "string",
+                        "description": (
+                            "Where to save the PDF: a directory, or a full file path "
+                            "ending in .pdf. Anything without a .pdf suffix is treated "
+                            "as a directory. Missing directories are created."
+                        ),
+                    },
+                },
+                "required": ["invoice_id"],
+            },
+        ),
+        Tool(
+            name="change_invoice_status",
+            description=(
+                "Change an invoice's status, e.g. from draft to sent so it counts "
+                "as an open receivable. Status codes: DR draft, S sent (issued), "
+                "P paid, D deleted."
+            ),
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "invoice_id": {
+                        "type": "integer",
+                        "description": "The ID of the invoice to update",
+                    },
+                    "status": {
+                        "type": "string",
+                        "description": (
+                            "Target status code: DR (draft), S (sent), P (paid), "
+                            "D (deleted)"
+                        ),
+                    },
+                },
+                "required": ["invoice_id", "status"],
+            },
+        ),
+        Tool(
             name="list_contacts",
-            description="Search contacts (customers) by name to find the contact_id and address needed to assign an invoice or offer.",
+            description="Search contacts (customers) by name to find the contact_id, email and address needed to assign an invoice or offer, or to send it by mail.",
             inputSchema={
                 "type": "object",
                 "properties": {
@@ -685,6 +792,46 @@ async def call_tool(name: str, arguments: dict[str, Any]) -> list[TextContent]:
             invoice = result.get("item", {})
             return [TextContent(type="text", text=json.dumps(invoice, indent=2))]
 
+        elif name == "get_invoice_pdf":
+            invoice_id = arguments["invoice_id"]
+            document = await client.get_invoice_pdf(invoice_id)
+            filename = sanitize_pdf_filename(document.filename, invoice_id)
+            target = resolve_pdf_path(arguments.get("output_path"), filename)
+            target.write_bytes(document.content)
+            return [
+                TextContent(
+                    type="text",
+                    text=json.dumps(
+                        {
+                            "invoice_id": invoice_id,
+                            "path": str(target),
+                            "filename": target.name,
+                            "size_bytes": len(document.content),
+                            "content_type": document.content_type,
+                        },
+                        indent=2,
+                        ensure_ascii=False,
+                    ),
+                )
+            ]
+
+        elif name == "change_invoice_status":
+            result = await client.change_invoice_status(
+                invoice_id=arguments["invoice_id"],
+                status=arguments["status"],
+            )
+            invoice = result.get("item", {})
+            return [
+                TextContent(
+                    type="text",
+                    text=f"Invoice status changed!\n\n"
+                    f"ID: {invoice.get('id')}\n"
+                    f"Number: {invoice.get('number')}\n"
+                    f"Status: {invoice.get('status')}\n"
+                    f"Total: {invoice.get('currency')} {invoice.get('total')}",
+                )
+            ]
+
         elif name == "list_contacts":
             result = await client.list_contacts(
                 query=arguments.get("query"),
@@ -707,6 +854,10 @@ async def call_tool(name: str, arguments: dict[str, Any]) -> list[TextContent]:
                         "id": contact.get("id"),
                         "name": contact.get("name"),
                         "type": contact.get("type"),
+                        # Needed to send documents by mail; null when no email
+                        # is stored on the customer in smallinvoice.
+                        "email": contact.get("email"),
+                        "phone": contact.get("phone"),
                         "main_address_id": contact.get("main_address_id"),
                         "addresses": addresses,
                     }

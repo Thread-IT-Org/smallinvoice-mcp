@@ -15,9 +15,11 @@ An MCP (Model Context Protocol) server that enables Claude Code to create and ma
 - **get_invoice** - Get details of a specific invoice
 - **create_invoice** - Create new invoices with positions and service periods
 - **update_invoice** - Update existing invoices
+- **get_invoice_pdf** - Download the rendered invoice PDF and save it locally (e.g. to attach it to an email)
+- **change_invoice_status** - Move an invoice between draft, sent, paid and deleted
 
 ### Contacts & payment slips
-- **list_contacts** - Search contacts (customers) by name to find a `contact_id`
+- **list_contacts** - Search contacts (customers) by name to find a `contact_id`, email and address
 - **list_isrs** - List configured QR/ISR payment slips (e.g. QR-bill) with their ids
 
 Pass `contact_id` to `create_invoice`/`update_invoice` to assign the customer directly
@@ -58,6 +60,7 @@ The server requires the following environment variables:
 | `SMALLINVOICE_DEFAULT_ADDRESS_ID` | Default address ID for new offers/invoices |
 | `SMALLINVOICE_DEFAULT_ISR_ID` | (Optional) QR/ISR payment slip id attached to new invoices automatically |
 | `SMALLINVOICE_DEFAULT_ISR_POSITION` | (Optional) Payment slip position, default `L` |
+| `SMALLINVOICE_PDF_DIR` | (Optional) Directory `get_invoice_pdf` writes to when no `output_path` is given, default `<temp dir>/smallinvoice-pdfs` |
 
 ### Using 1Password CLI
 
@@ -253,6 +256,27 @@ Get details of a specific invoice.
 
 **Parameters:**
 - `invoice_id` (integer, required): The invoice ID
+
+### get_invoice_pdf
+
+Download the rendered PDF of an invoice and save it to disk. Returns the absolute path,
+filename and size as JSON.
+
+**Parameters:**
+- `invoice_id` (integer, required): The invoice ID
+- `output_path` (string, optional): A directory, or a full file path ending in `.pdf`.
+  Anything without a `.pdf` suffix is treated as a directory, and missing directories are
+  created. Defaults to `SMALLINVOICE_PDF_DIR`, or `<temp dir>/smallinvoice-pdfs`.
+
+### change_invoice_status
+
+Change an invoice's status, for example from draft to sent so it counts as an open
+receivable.
+
+**Parameters:**
+- `invoice_id` (integer, required): The invoice ID
+- `status` (string, required): Target status code. `DR` draft, `S` sent (issued),
+  `P` paid, `D` deleted. Lower case is accepted and normalised.
 
 ### create_invoice
 

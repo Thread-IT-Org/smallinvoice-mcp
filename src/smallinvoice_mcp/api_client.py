@@ -5,6 +5,7 @@ import re
 import time
 from dataclasses import dataclass
 from typing import Any
+from urllib.parse import unquote
 
 import httpx
 
@@ -15,6 +16,20 @@ class TokenInfo:
 
     access_token: str
     expires_at: float
+
+
+@dataclass
+class BinaryDocument:
+    """A rendered document fetched from the API (e.g. an invoice PDF).
+
+    ``filename`` is the name the API suggested via Content-Disposition,
+    already stripped of any directory components; it is None when the
+    header is missing or carries no usable name.
+    """
+
+    content: bytes
+    content_type: str
+    filename: str | None
 
 
 class SmallInvoiceClient:
@@ -173,6 +188,95 @@ class SmallInvoiceClient:
                 f"{exc} - {body}", request=exc.request, response=exc.response
             ) from exc
         return response.json()
+
+    @staticmethod
+    def _filename_from_disposition(header: str | None) -> str | None:
+        """Extract a safe filename from a Content-Disposition header.
+
+        Handles both ``filename="doc.pdf"`` and the RFC 5987 form
+        ``filename*=UTF-8''doc.pdf``; the latter wins when both are present as
+        it carries the encoded original. Directory components the server sends
+        are dropped, so a response can never steer the write outside the
+        caller's target directory.
+        """
+        if not header:
+            return None
+
+        name: str | None = None
+        extended = re.search(r"filename\*\s*=\s*([^;]+)", header, re.IGNORECASE)
+        if extended:
+            value = extended.group(1).strip().strip('"')
+            # Form: charset'language'percent-encoded-name
+            parts = value.split("'", 2)
+            if len(parts) == 3:
+                charset = parts[0] or "utf-8"
+                encoded = parts[2]
+            else:
+                charset = "utf-8"
+                encoded = value
+            try:
+                name = unquote(encoded, encoding=charset, errors="replace")
+            except LookupError:
+                # Unknown charset - fall back to the default decoding.
+                name = unquote(encoded, errors="replace")
+
+        if not name:
+            plain = re.search(
+                r"filename\s*=\s*(\"[^\"]*\"|[^;]+)", header, re.IGNORECASE
+            )
+            if plain:
+                name = plain.group(1).strip().strip('"').strip()
+
+        if not name:
+            return None
+
+        # Keep only the final path component, guarding against both separators.
+        name = name.replace("\\", "/").split("/")[-1].strip()
+        return name or None
+
+    async def _request_binary(
+        self,
+        method: str,
+        path: str,
+        params: dict[str, Any] | None = None,
+    ) -> BinaryDocument:
+        """Make an authenticated request for a binary document.
+
+        Mirrors :meth:`_request` but keeps the raw bytes instead of decoding
+        JSON, which is what the PDF endpoints return.
+        """
+        token = await self._ensure_token()
+        client = await self._get_http_client()
+
+        response = await client.request(
+            method,
+            f"{self.BASE_URL}{path}",
+            params=params,
+            headers={
+                "Authorization": f"Bearer {token}",
+                "Accept": "application/pdf",
+            },
+        )
+        try:
+            response.raise_for_status()
+        except httpx.HTTPStatusError as exc:
+            # Errors come back as JSON even on the PDF endpoints; truncate in
+            # case the body is binary or unexpectedly large. Some errors (e.g.
+            # a 403 on someone else's invoice) carry no body at all.
+            body = response.text[:500].strip()
+            raise httpx.HTTPStatusError(
+                f"{exc} - {body}" if body else str(exc),
+                request=exc.request,
+                response=exc.response,
+            ) from exc
+
+        return BinaryDocument(
+            content=response.content,
+            content_type=response.headers.get("content-type", ""),
+            filename=self._filename_from_disposition(
+                response.headers.get("content-disposition")
+            ),
+        )
 
     def _build_positions(self, positions: list[dict[str, Any]]) -> list[dict[str, Any]]:
         """Build API position objects from simplified position dicts.
@@ -455,6 +559,56 @@ class SmallInvoiceClient:
             "GET",
             f"/receivables/invoices/{invoice_id}",
             params={"with": "positions,texts"},
+        )
+
+    async def get_invoice_pdf(self, invoice_id: int) -> BinaryDocument:
+        """Fetch the rendered PDF of an invoice.
+
+        Args:
+            invoice_id: The invoice ID
+
+        Returns:
+            The PDF bytes plus the filename the API suggested
+
+        Raises:
+            httpx.HTTPStatusError: the API rejected the request
+            ValueError: the response was not a PDF (e.g. an HTML error page)
+        """
+        document = await self._request_binary(
+            "GET", f"/receivables/invoices/{invoice_id}/pdf"
+        )
+        if not document.content.startswith(b"%PDF"):
+            raise ValueError(
+                f"Expected a PDF for invoice {invoice_id} but got "
+                f"{document.content_type or 'no content type'} "
+                f"({len(document.content)} bytes)"
+            )
+        return document
+
+    async def change_invoice_status(self, invoice_id: int, status: str) -> dict[str, Any]:
+        """Change the status of an invoice, e.g. from draft to sent.
+
+        Args:
+            invoice_id: The invoice ID
+            status: Target status code. Known codes: ``DR`` draft,
+                ``S`` sent (issued), ``P`` paid, ``D`` deleted. The API is the
+                authority and rejects anything it does not accept.
+
+        Returns:
+            API response with the updated invoice
+
+        Raises:
+            ValueError: No status was given
+            httpx.HTTPStatusError: The API rejected the transition
+        """
+        normalized = (status or "").strip().upper()
+        if not normalized:
+            raise ValueError("A status code is required, e.g. S for sent")
+
+        return await self._request(
+            "PATCH",
+            f"/receivables/invoices/{invoice_id}/change-status",
+            json={"status": normalized},
         )
 
     async def create_invoice(
