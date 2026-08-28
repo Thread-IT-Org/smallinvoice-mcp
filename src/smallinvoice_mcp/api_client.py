@@ -187,6 +187,9 @@ class SmallInvoiceClient:
             raise httpx.HTTPStatusError(
                 f"{exc} - {body}", request=exc.request, response=exc.response
             ) from exc
+        # DELETE endpoints answer 204 with no body; nothing to decode there.
+        if not response.content:
+            return {}
         return response.json()
 
     @staticmethod
@@ -325,6 +328,289 @@ class SmallInvoiceClient:
 
         return await self._request("GET", "/contacts", params=params)
 
+    # ------------------------------------------------------------------
+    # Contact CRUD
+    # ------------------------------------------------------------------
+
+    #: Address keys the API stores on a contact address. Callers may pass any
+    #: subset; unknown keys are dropped so nothing unexpected reaches the API.
+    ADDRESS_KEYS = (
+        "street",
+        "street_no",
+        "street2",
+        "postcode",
+        "city",
+        "country",
+        "default",
+        "hide_on_documents",
+    )
+
+    #: Relation codes smallinvoice accepts; CL is a customer (Kunde).
+    DEFAULT_RELATION = ["CL"]
+
+    @classmethod
+    def _build_address(cls, address: dict[str, Any]) -> dict[str, Any]:
+        """Normalise a caller-supplied address into the API's address object.
+
+        Only known keys are forwarded and empty values are dropped, so a
+        partial address (e.g. street plus city) does not blank out fields the
+        API would otherwise keep. Country defaults to CH.
+        """
+        built: dict[str, Any] = {}
+        for key in cls.ADDRESS_KEYS:
+            if key in address and address[key] not in (None, ""):
+                built[key] = address[key]
+        built.setdefault("country", "CH")
+        return built
+
+    async def get_contact(
+        self, contact_id: int, with_addresses: bool = True
+    ) -> dict[str, Any]:
+        """Get a single contact, by default with its addresses attached.
+
+        The contact endpoint carries only ``main_address_id``; the addresses
+        themselves live on a sub-resource and are merged into the returned
+        item as ``addresses`` for convenience.
+
+        Args:
+            contact_id: The contact ID
+            with_addresses: Also fetch /contacts/{id}/addresses
+
+        Returns:
+            API response with the contact
+        """
+        response = await self._request("GET", f"/contacts/{contact_id}")
+
+        item = response.get("item")
+        if with_addresses and isinstance(item, dict):
+            try:
+                addresses = await self.list_contact_addresses(contact_id)
+                items = addresses.get("items", [])
+                # The list lags for a few seconds after a contact is created,
+                # while the address is already readable by its own id.
+                main_id = item.get("main_address_id")
+                if not items and main_id:
+                    single = await self.get_contact_address(contact_id, main_id)
+                    if single.get("item"):
+                        items = [single["item"]]
+            except Exception:
+                # The contact itself is still worth returning.
+                pass
+            else:
+                item["addresses"] = items
+
+        return response
+
+    async def create_contact(
+        self,
+        name: str,
+        address: dict[str, Any],
+        contact_type: str = "C",
+        email: str | None = None,
+        phone: str | None = None,
+        website: str | None = None,
+        language: str = "de",
+        currency: str = "CHF",
+        vat_identification: str | None = None,
+        name_addition: str | None = None,
+        notes: str | None = None,
+        relation: list[str] | None = None,
+    ) -> dict[str, Any]:
+        """Create a contact with its main address.
+
+        Args:
+            name: Company or person name (required)
+            address: Main address; smallinvoice requires one. Keys: street,
+                street_no, street2, postcode, city, country (defaults to CH)
+            contact_type: "C" for a company, "P" for a private person
+            email: Email address, also used when sending documents by mail
+            phone: Phone number
+            website: Website URL
+            language: Correspondence language (de, en, es, fr, it)
+            currency: Default currency for the contact
+            vat_identification: VAT / UID number
+            name_addition: Second name line, e.g. a department
+            notes: Internal note stored on the contact
+            relation: Relation codes, defaults to ["CL"] (customer)
+
+        Returns:
+            API response with the created contact, addresses attached
+
+        Raises:
+            ValueError: name, address or contact_type is missing/invalid
+        """
+        if not (name or "").strip():
+            raise ValueError("A contact name is required")
+
+        normalized_type = (contact_type or "C").strip().upper()
+        if normalized_type not in ("C", "P"):
+            raise ValueError("contact_type must be C (company) or P (person)")
+
+        built_address = self._build_address(address or {})
+        # Country alone is the default we filled in, not an address.
+        if set(built_address) <= {"country"}:
+            raise ValueError(
+                "smallinvoice requires a main address: pass at least street, "
+                "postcode and city"
+            )
+
+        payload: dict[str, Any] = {
+            "type": normalized_type,
+            "name": name.strip(),
+            "relation": relation or list(self.DEFAULT_RELATION),
+            "communication_language": language,
+            "currency": currency,
+            "main_address": built_address,
+        }
+        optional = {
+            "email": email,
+            "phone": phone,
+            "website": website,
+            "vat_identification": vat_identification,
+            "name_addition": name_addition,
+            "notes": notes,
+        }
+        payload.update({k: v for k, v in optional.items() if v not in (None, "")})
+
+        response = await self._request("POST", "/contacts", json=payload)
+
+        # The create response carries no addresses; re-read so callers get the
+        # contact_address_id they need for invoices right away.
+        item = response.get("item", response)
+        contact_id = item.get("id")
+        if contact_id:
+            return await self.get_contact(contact_id)
+        return response
+
+    async def update_contact(
+        self,
+        contact_id: int,
+        name: str | None = None,
+        contact_type: str | None = None,
+        email: str | None = None,
+        phone: str | None = None,
+        website: str | None = None,
+        language: str | None = None,
+        currency: str | None = None,
+        vat_identification: str | None = None,
+        name_addition: str | None = None,
+        notes: str | None = None,
+        relation: list[str] | None = None,
+        address: dict[str, Any] | None = None,
+        address_id: int | None = None,
+    ) -> dict[str, Any]:
+        """Update a contact. Only the fields given are sent.
+
+        When ``address`` is given the contact's main address is updated in
+        place; ``address_id`` picks a different one. A contact without any
+        address gets one created.
+
+        Args:
+            contact_id: The contact to update
+            address_id: Which address to update (default: the main one)
+            (remaining args as in :meth:`create_contact`)
+
+        Returns:
+            API response with the contact as stored after the update
+
+        Raises:
+            ValueError: nothing was passed to change, or contact_type is invalid
+        """
+        payload: dict[str, Any] = {}
+
+        if contact_type is not None:
+            normalized_type = contact_type.strip().upper()
+            if normalized_type not in ("C", "P"):
+                raise ValueError("contact_type must be C (company) or P (person)")
+            payload["type"] = normalized_type
+
+        fields = {
+            "name": name,
+            "email": email,
+            "phone": phone,
+            "website": website,
+            "communication_language": language,
+            "currency": currency,
+            "vat_identification": vat_identification,
+            "name_addition": name_addition,
+            "notes": notes,
+            "relation": relation,
+        }
+        payload.update({k: v for k, v in fields.items() if v is not None})
+
+        if not payload and not address:
+            raise ValueError("Nothing to update: pass at least one field or an address")
+
+        if payload:
+            await self._request("PUT", f"/contacts/{contact_id}", json=payload)
+
+        if address:
+            target_id = address_id or await self._resolve_main_address_id(contact_id)
+            if target_id:
+                await self.update_contact_address(contact_id, target_id, address)
+            else:
+                await self.create_contact_address(contact_id, address)
+
+        return await self.get_contact(contact_id)
+
+    async def delete_contact(self, contact_id: int) -> dict[str, Any]:
+        """Delete a contact.
+
+        Smallinvoice refuses to delete contacts that still carry documents;
+        the API's explanation is surfaced in the raised error.
+
+        Args:
+            contact_id: The contact ID
+
+        Returns:
+            API response (empty body on success)
+        """
+        return await self._request("DELETE", f"/contacts/{contact_id}")
+
+    async def list_contact_addresses(self, contact_id: int) -> dict[str, Any]:
+        """List the addresses stored on a contact."""
+        return await self._request("GET", f"/contacts/{contact_id}/addresses")
+
+    async def get_contact_address(
+        self, contact_id: int, address_id: int
+    ) -> dict[str, Any]:
+        """Get one address of a contact by its id."""
+        return await self._request(
+            "GET", f"/contacts/{contact_id}/addresses/{address_id}"
+        )
+
+    async def create_contact_address(
+        self, contact_id: int, address: dict[str, Any]
+    ) -> dict[str, Any]:
+        """Add an address to a contact."""
+        return await self._request(
+            "POST",
+            f"/contacts/{contact_id}/addresses",
+            json=self._build_address(address),
+        )
+
+    async def update_contact_address(
+        self, contact_id: int, address_id: int, address: dict[str, Any]
+    ) -> dict[str, Any]:
+        """Update one address of a contact.
+
+        Partial updates are fine here: fields left out keep their stored
+        value. Creating an address is stricter and needs at least a street.
+        """
+        return await self._request(
+            "PUT",
+            f"/contacts/{contact_id}/addresses/{address_id}",
+            json=self._build_address(address),
+        )
+
+    async def delete_contact_address(
+        self, contact_id: int, address_id: int
+    ) -> dict[str, Any]:
+        """Delete one address of a contact."""
+        return await self._request(
+            "DELETE", f"/contacts/{contact_id}/addresses/{address_id}"
+        )
+
     async def list_isrs(self) -> dict[str, Any]:
         """List configured ISR / QR payment slips (Einzahlungsscheine).
 
@@ -337,23 +623,31 @@ class SmallInvoiceClient:
         """Return the main address id for a contact, or the first one found.
 
         Used so callers only need to pass a contact_id; the matching invoice
-        address is looked up automatically. Returns None if it cannot be
-        determined (caller then falls back to the configured default).
+        address is looked up automatically. The address list is eventually
+        consistent and comes back empty for a few seconds after a contact is
+        created, so an empty list falls back to the ``main_address_id`` the
+        contact itself carries. Returns None if it cannot be determined
+        (caller then falls back to the configured default).
         """
         try:
             res = await self._request(
                 "GET", f"/contacts/{contact_id}/addresses"
             )
         except Exception:
-            return None
+            res = {}
 
         items = res.get("items", [])
-        if not items:
-            return None
         for address in items:
             if address.get("main") or address.get("is_main") or address.get("default"):
                 return address.get("id")
-        return items[0].get("id")
+        if items:
+            return items[0].get("id")
+
+        try:
+            contact = await self._request("GET", f"/contacts/{contact_id}")
+        except Exception:
+            return None
+        return contact.get("item", {}).get("main_address_id")
 
     async def list_offers(
         self,

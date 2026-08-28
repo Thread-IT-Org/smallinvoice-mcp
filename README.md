@@ -20,7 +20,23 @@ An MCP (Model Context Protocol) server that enables Claude Code to create and ma
 
 ### Contacts & payment slips
 - **list_contacts** - Search contacts (customers) by name to find a `contact_id`, email and address
+- **get_contact** - Get one contact including its addresses
+- **create_contact** - Create a customer with its address, ready to be invoiced
+- **update_contact** - Change contact fields and the main address
+- **delete_contact** - Remove a contact (rejected while documents reference it)
 - **list_isrs** - List configured QR/ISR payment slips (e.g. QR-bill) with their ids
+
+`create_contact` takes the address as flat arguments (`street`, `street_no`, `street2`,
+`postcode`, `city`, `country`, default `CH`) and returns the new `contact_id` plus
+`main_address_id`, which is exactly what `create_invoice`/`create_offer` need. Smallinvoice
+requires a main address, so `name` and `city` are mandatory and a street is expected.
+On `update_contact` any address argument updates the contact's main address in place
+(partial updates keep the other fields); pass `address_id` to target a different one.
+
+> Smallinvoice indexes new contacts with a few seconds of delay: right after `create_contact`
+> the contact is readable by id, while `list_contacts` and the address list can still come
+> back empty. `get_contact` and the invoice address resolution work around this by reading
+> the address by its id, so creating a contact and invoicing it in one go is safe.
 
 Pass `contact_id` to `create_invoice`/`update_invoice` to assign the customer directly
 (the main address is resolved automatically). The configured QR/ISR payment slip

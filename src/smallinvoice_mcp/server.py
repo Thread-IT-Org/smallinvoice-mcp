@@ -51,6 +51,35 @@ def get_business_config() -> dict:
     return _business_config
 
 
+#: Address fields the contact tools accept as flat arguments.
+ADDRESS_ARGUMENT_KEYS = (
+    "street",
+    "street_no",
+    "street2",
+    "postcode",
+    "city",
+    "country",
+)
+
+
+def address_from_arguments(arguments: dict[str, Any]) -> dict[str, Any] | None:
+    """Collect the flat address arguments into an address dict.
+
+    Returns None when the caller passed no address field at all, so updates
+    without address data leave the stored address untouched. ``country`` alone
+    does not count as an address: it has a default and would otherwise create
+    an empty address on every update.
+    """
+    address = {
+        key: arguments[key]
+        for key in ADDRESS_ARGUMENT_KEYS
+        if arguments.get(key) not in (None, "")
+    }
+    if not address or set(address) == {"country"}:
+        return None
+    return address
+
+
 def default_pdf_dir() -> Path:
     """Directory PDFs are saved to when the caller does not pass a path."""
     configured = os.environ.get("SMALLINVOICE_PDF_DIR")
@@ -410,7 +439,12 @@ async def list_tools() -> list[Tool]:
         ),
         Tool(
             name="list_contacts",
-            description="Search contacts (customers) by name to find the contact_id, email and address needed to assign an invoice or offer, or to send it by mail.",
+            description=(
+                "Search contacts (customers) by name to find the contact_id, email "
+                "and address needed to assign an invoice or offer, or to send it by "
+                "mail. Note: newly created contacts appear in this search only after "
+                "a few seconds; use get_contact with the id right after create_contact."
+            ),
             inputSchema={
                 "type": "object",
                 "properties": {
@@ -425,6 +459,148 @@ async def list_tools() -> list[Tool]:
                     },
                 },
                 "required": [],
+            },
+        ),
+        Tool(
+            name="get_contact",
+            description="Get one contact including its addresses, e.g. to check the stored address before invoicing.",
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "contact_id": {
+                        "type": "integer",
+                        "description": "The ID of the contact to retrieve",
+                    },
+                },
+                "required": ["contact_id"],
+            },
+        ),
+        Tool(
+            name="create_contact",
+            description=(
+                "Create a new contact (customer) with its address, so invoices and "
+                "offers can be assigned to it. Smallinvoice requires a main "
+                "address, so pass at least street, postcode and city. Returns the "
+                "new contact_id and main_address_id for use on "
+                "create_invoice/create_offer."
+            ),
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "name": {
+                        "type": "string",
+                        "description": "Company or person name, e.g. 'Muster Montagen GmbH'",
+                    },
+                    "type": {
+                        "type": "string",
+                        "description": "C for a company, P for a private person (default: C)",
+                        "enum": ["C", "P"],
+                        "default": "C",
+                    },
+                    "email": {
+                        "type": "string",
+                        "description": "Email address, also used when sending documents by mail",
+                    },
+                    "phone": {"type": "string", "description": "Phone number"},
+                    "website": {"type": "string", "description": "Website URL"},
+                    "language": {
+                        "type": "string",
+                        "description": "Document language: de, en, es, fr, it (default: de)",
+                        "default": "de",
+                    },
+                    "currency": {
+                        "type": "string",
+                        "description": "Default currency (default: CHF)",
+                        "default": "CHF",
+                    },
+                    "vat_identification": {
+                        "type": "string",
+                        "description": "VAT / UID number, e.g. CHE-123.456.789",
+                    },
+                    "name_addition": {
+                        "type": "string",
+                        "description": "Second name line, e.g. a department",
+                    },
+                    "notes": {
+                        "type": "string",
+                        "description": "Internal note stored on the contact",
+                    },
+                    "street": {"type": "string", "description": "Street name"},
+                    "street_no": {"type": "string", "description": "House number"},
+                    "street2": {"type": "string", "description": "Additional address line"},
+                    "postcode": {"type": "string", "description": "Postal code, e.g. 8000"},
+                    "city": {"type": "string", "description": "City, e.g. Musterhausen"},
+                    "country": {
+                        "type": "string",
+                        "description": "Country code (default: CH)",
+                        "default": "CH",
+                    },
+                },
+                "required": ["name", "city"],
+            },
+        ),
+        Tool(
+            name="update_contact",
+            description=(
+                "Update an existing contact. Only the fields given are changed; "
+                "address fields update the contact's main address."
+            ),
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "contact_id": {
+                        "type": "integer",
+                        "description": "The ID of the contact to update",
+                    },
+                    "name": {"type": "string", "description": "Company or person name"},
+                    "type": {
+                        "type": "string",
+                        "description": "C for a company, P for a private person",
+                        "enum": ["C", "P"],
+                    },
+                    "email": {"type": "string", "description": "Email address"},
+                    "phone": {"type": "string", "description": "Phone number"},
+                    "website": {"type": "string", "description": "Website URL"},
+                    "language": {
+                        "type": "string",
+                        "description": "Document language: de, en, es, fr, it",
+                    },
+                    "currency": {"type": "string", "description": "Default currency"},
+                    "vat_identification": {
+                        "type": "string",
+                        "description": "VAT / UID number",
+                    },
+                    "name_addition": {"type": "string", "description": "Second name line"},
+                    "notes": {"type": "string", "description": "Internal note"},
+                    "street": {"type": "string", "description": "Street name"},
+                    "street_no": {"type": "string", "description": "House number"},
+                    "street2": {"type": "string", "description": "Additional address line"},
+                    "postcode": {"type": "string", "description": "Postal code"},
+                    "city": {"type": "string", "description": "City"},
+                    "country": {"type": "string", "description": "Country code"},
+                    "address_id": {
+                        "type": "integer",
+                        "description": "Which address to update (default: the main address)",
+                    },
+                },
+                "required": ["contact_id"],
+            },
+        ),
+        Tool(
+            name="delete_contact",
+            description=(
+                "Delete a contact. Smallinvoice rejects this while documents "
+                "(invoices, offers) still reference the contact."
+            ),
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "contact_id": {
+                        "type": "integer",
+                        "description": "The ID of the contact to delete",
+                    },
+                },
+                "required": ["contact_id"],
             },
         ),
         Tool(
@@ -871,6 +1047,79 @@ async def call_tool(name: str, arguments: dict[str, Any]) -> list[TextContent]:
                         ensure_ascii=False,
                     ),
                 )
+            ]
+
+        elif name == "get_contact":
+            result = await client.get_contact(arguments["contact_id"])
+            return [
+                TextContent(
+                    type="text",
+                    text=json.dumps(
+                        result.get("item", result), indent=2, ensure_ascii=False
+                    ),
+                )
+            ]
+
+        elif name == "create_contact":
+            result = await client.create_contact(
+                name=arguments["name"],
+                contact_type=arguments.get("type", "C"),
+                email=arguments.get("email"),
+                phone=arguments.get("phone"),
+                website=arguments.get("website"),
+                language=arguments.get("language", "de"),
+                currency=arguments.get("currency", "CHF"),
+                vat_identification=arguments.get("vat_identification"),
+                name_addition=arguments.get("name_addition"),
+                notes=arguments.get("notes"),
+                address=address_from_arguments(arguments) or {},
+            )
+            contact = result.get("item", result)
+            return [
+                TextContent(
+                    type="text",
+                    text=f"Contact created successfully!\n\n"
+                    f"ID: {contact.get('id')}\n"
+                    f"Name: {contact.get('name')}\n"
+                    f"Main address ID: {contact.get('main_address_id')}\n\n"
+                    f"Full details:\n"
+                    f"{json.dumps(contact, indent=2, ensure_ascii=False)}",
+                )
+            ]
+
+        elif name == "update_contact":
+            result = await client.update_contact(
+                contact_id=arguments["contact_id"],
+                name=arguments.get("name"),
+                contact_type=arguments.get("type"),
+                email=arguments.get("email"),
+                phone=arguments.get("phone"),
+                website=arguments.get("website"),
+                language=arguments.get("language"),
+                currency=arguments.get("currency"),
+                vat_identification=arguments.get("vat_identification"),
+                name_addition=arguments.get("name_addition"),
+                notes=arguments.get("notes"),
+                address=address_from_arguments(arguments),
+                address_id=arguments.get("address_id"),
+            )
+            contact = result.get("item", result)
+            return [
+                TextContent(
+                    type="text",
+                    text=f"Contact updated successfully!\n\n"
+                    f"ID: {contact.get('id')}\n"
+                    f"Name: {contact.get('name')}\n\n"
+                    f"Full details:\n"
+                    f"{json.dumps(contact, indent=2, ensure_ascii=False)}",
+                )
+            ]
+
+        elif name == "delete_contact":
+            contact_id = arguments["contact_id"]
+            await client.delete_contact(contact_id)
+            return [
+                TextContent(type="text", text=f"Contact {contact_id} deleted.")
             ]
 
         elif name == "list_isrs":
