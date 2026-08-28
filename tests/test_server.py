@@ -6,6 +6,15 @@ from unittest.mock import patch
 
 import pytest
 
+from mcp.types import (
+    CallToolRequestParams,
+    CallToolResult,
+    ListResourcesResult,
+    ListToolsResult,
+    ReadResourceRequestParams,
+    ReadResourceResult,
+)
+
 from smallinvoice_mcp import server as server_module
 from smallinvoice_mcp.server import call_tool, list_tools, server
 
@@ -41,46 +50,46 @@ class TestServerTools:
         tools = await list_tools()
         tool = next(t for t in tools if t.name == "list_offers")
 
-        assert tool.inputSchema["type"] == "object"
-        assert "query" in tool.inputSchema["properties"]
-        assert "limit" in tool.inputSchema["properties"]
-        assert tool.inputSchema["required"] == []
+        assert tool.input_schema["type"] == "object"
+        assert "query" in tool.input_schema["properties"]
+        assert "limit" in tool.input_schema["properties"]
+        assert tool.input_schema["required"] == []
 
     async def test_get_offer_tool_schema(self):
         """Test get_offer tool has correct schema."""
         tools = await list_tools()
         tool = next(t for t in tools if t.name == "get_offer")
 
-        assert tool.inputSchema["type"] == "object"
-        assert "offer_id" in tool.inputSchema["properties"]
-        assert "offer_id" in tool.inputSchema["required"]
+        assert tool.input_schema["type"] == "object"
+        assert "offer_id" in tool.input_schema["properties"]
+        assert "offer_id" in tool.input_schema["required"]
 
     async def test_create_offer_tool_schema(self):
         """Test create_offer tool has correct schema."""
         tools = await list_tools()
         tool = next(t for t in tools if t.name == "create_offer")
 
-        assert tool.inputSchema["type"] == "object"
-        assert "positions" in tool.inputSchema["properties"]
-        assert "currency" in tool.inputSchema["properties"]
-        assert "positions" in tool.inputSchema["required"]
+        assert tool.input_schema["type"] == "object"
+        assert "positions" in tool.input_schema["properties"]
+        assert "currency" in tool.input_schema["properties"]
+        assert "positions" in tool.input_schema["required"]
 
     async def test_update_offer_tool_schema(self):
         """Test update_offer tool has correct schema."""
         tools = await list_tools()
         tool = next(t for t in tools if t.name == "update_offer")
 
-        assert tool.inputSchema["type"] == "object"
-        assert "offer_id" in tool.inputSchema["properties"]
-        assert "positions" in tool.inputSchema["properties"]
-        assert "offer_id" in tool.inputSchema["required"]
+        assert tool.input_schema["type"] == "object"
+        assert "offer_id" in tool.input_schema["properties"]
+        assert "positions" in tool.input_schema["properties"]
+        assert "offer_id" in tool.input_schema["required"]
 
     async def test_is_product_in_create_offer_schema(self):
         """Test that is_product parameter is in create_offer schema."""
         tools = await list_tools()
         tool = next(t for t in tools if t.name == "create_offer")
 
-        positions_schema = tool.inputSchema["properties"]["positions"]["items"]
+        positions_schema = tool.input_schema["properties"]["positions"]["items"]
         assert "is_product" in positions_schema["properties"]
         assert positions_schema["properties"]["is_product"]["type"] == "boolean"
 
@@ -89,7 +98,7 @@ class TestServerTools:
         tools = await list_tools()
         tool = next(t for t in tools if t.name == "update_offer")
 
-        positions_schema = tool.inputSchema["properties"]["positions"]["items"]
+        positions_schema = tool.input_schema["properties"]["positions"]["items"]
         assert "is_product" in positions_schema["properties"]
         assert positions_schema["properties"]["is_product"]["type"] == "boolean"
 
@@ -98,33 +107,33 @@ class TestServerTools:
         tools = await list_tools()
         tool = next(t for t in tools if t.name == "list_invoices")
 
-        assert tool.inputSchema["type"] == "object"
-        assert "query" in tool.inputSchema["properties"]
-        assert "limit" in tool.inputSchema["properties"]
-        assert tool.inputSchema["required"] == []
+        assert tool.input_schema["type"] == "object"
+        assert "query" in tool.input_schema["properties"]
+        assert "limit" in tool.input_schema["properties"]
+        assert tool.input_schema["required"] == []
 
     async def test_get_invoice_tool_schema(self):
         """Test get_invoice tool has correct schema."""
         tools = await list_tools()
         tool = next(t for t in tools if t.name == "get_invoice")
 
-        assert tool.inputSchema["type"] == "object"
-        assert "invoice_id" in tool.inputSchema["properties"]
-        assert "invoice_id" in tool.inputSchema["required"]
+        assert tool.input_schema["type"] == "object"
+        assert "invoice_id" in tool.input_schema["properties"]
+        assert "invoice_id" in tool.input_schema["required"]
 
     async def test_create_invoice_tool_schema(self):
         """Test create_invoice tool has correct schema."""
         tools = await list_tools()
         tool = next(t for t in tools if t.name == "create_invoice")
 
-        props = tool.inputSchema["properties"]
+        props = tool.input_schema["properties"]
         assert "positions" in props
         assert "due" in props
         assert "period_from" in props
         assert "period_to" in props
         assert "period_text" in props
         assert "currency" in props
-        assert "positions" in tool.inputSchema["required"]
+        assert "positions" in tool.input_schema["required"]
 
         # Check is_product in position items
         positions_schema = props["positions"]["items"]
@@ -135,14 +144,14 @@ class TestServerTools:
         tools = await list_tools()
         tool = next(t for t in tools if t.name == "update_invoice")
 
-        props = tool.inputSchema["properties"]
+        props = tool.input_schema["properties"]
         assert "invoice_id" in props
         assert "positions" in props
         assert "due" in props
         assert "period_from" in props
         assert "period_to" in props
         assert "period_text" in props
-        assert "invoice_id" in tool.inputSchema["required"]
+        assert "invoice_id" in tool.input_schema["required"]
 
         # Check is_product in position items
         positions_schema = props["positions"]["items"]
@@ -414,6 +423,70 @@ class TestLocalTransport:
     def test_server_constants(self):
         """Test server has expected constants."""
         assert server.name == "smallinvoice-mcp"
+
+
+class TestProtocolHandlers:
+    """The mcp 2.x adapters that wrap the handlers in protocol results.
+
+    They ignore the request context, so the tests pass None for it.
+    """
+
+    def test_handlers_are_registered_on_the_server(self):
+        for method in ("tools/list", "tools/call", "resources/list", "resources/read"):
+            assert server.get_request_handler(method) is not None, method
+
+    async def test_on_list_tools_wraps_the_tool_list(self):
+        result = await server_module._on_list_tools(None, None)
+
+        assert isinstance(result, ListToolsResult)
+        assert [t.name for t in result.tools] == [t.name for t in await list_tools()]
+
+    async def test_on_list_resources_wraps_the_resource_list(self):
+        result = await server_module._on_list_resources(None, None)
+
+        assert isinstance(result, ListResourcesResult)
+        assert str(result.resources[0].uri) == "config://business"
+
+    async def test_on_read_resource_returns_json_contents(self, mock_business_config):
+        server_module._business_config = None
+
+        with patch.object(
+            server_module,
+            "get_business_config",
+            return_value=mock_business_config,
+        ):
+            result = await server_module._on_read_resource(
+                None, ReadResourceRequestParams(uri="config://business")
+            )
+
+        server_module._business_config = None
+
+        assert isinstance(result, ReadResourceResult)
+        contents = result.contents[0]
+        assert str(contents.uri) == "config://business"
+        assert contents.mime_type == "application/json"
+        assert json.loads(contents.text)["company"]["name"] == "Test Company"
+
+    async def test_on_call_tool_wraps_the_content(self, mock_env):
+        server_module._client = None
+
+        result = await server_module._on_call_tool(
+            None, CallToolRequestParams(name="unknown_tool", arguments={})
+        )
+
+        assert isinstance(result, CallToolResult)
+        assert "Unknown tool" in result.content[0].text
+
+    async def test_on_call_tool_tolerates_omitted_arguments(self, mock_env, mock_api):
+        """arguments is optional on the wire, the handler still needs a dict."""
+        server_module._client = None
+
+        result = await server_module._on_call_tool(
+            None, CallToolRequestParams(name="list_offers")
+        )
+
+        assert isinstance(result, CallToolResult)
+        assert json.loads(result.content[0].text)
 
 
 class TestToolCallsWithProducts:

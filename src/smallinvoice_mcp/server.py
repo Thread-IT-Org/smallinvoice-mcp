@@ -8,15 +8,24 @@ import re
 import tempfile
 from typing import Any
 
-from mcp.server import Server
+from mcp.server import Server, ServerRequestContext
 from mcp.server.stdio import stdio_server
-from mcp.types import Resource, TextContent, Tool
+from mcp.types import (
+    CallToolRequestParams,
+    CallToolResult,
+    ListResourcesResult,
+    ListToolsResult,
+    PaginatedRequestParams,
+    ReadResourceRequestParams,
+    ReadResourceResult,
+    Resource,
+    TextContent,
+    TextResourceContents,
+    Tool,
+)
 from pathlib import Path
 
 from .api_client import SmallInvoiceClient
-
-# Create the MCP server
-server = Server("smallinvoice-mcp")
 
 # Global API client instance
 _client: SmallInvoiceClient | None = None
@@ -132,7 +141,6 @@ def resolve_pdf_path(output_path: str | None, filename: str) -> Path:
     return target
 
 
-@server.list_resources()
 async def list_resources() -> list[Resource]:
     """List available resources."""
     return [
@@ -140,11 +148,11 @@ async def list_resources() -> list[Resource]:
             uri="config://business",
             name="Business Configuration",
             description="Company info, offer/invoice defaults, and writing style rules for Thread IT",
+            mime_type="application/json",
         )
     ]
 
 
-@server.read_resource()
 async def read_resource(uri: str) -> str:
     """Read a resource by URI."""
     if uri == "config://business":
@@ -153,14 +161,13 @@ async def read_resource(uri: str) -> str:
     raise ValueError(f"Unknown resource: {uri}")
 
 
-@server.list_tools()
 async def list_tools() -> list[Tool]:
     """List available tools."""
     return [
         Tool(
             name="list_offers",
             description="List offers from Smallinvoice with optional search query",
-            inputSchema={
+            input_schema={
                 "type": "object",
                 "properties": {
                     "query": {
@@ -179,7 +186,7 @@ async def list_tools() -> list[Tool]:
         Tool(
             name="get_offer",
             description="Get details of a specific offer by ID",
-            inputSchema={
+            input_schema={
                 "type": "object",
                 "properties": {
                     "offer_id": {
@@ -193,7 +200,7 @@ async def list_tools() -> list[Tool]:
         Tool(
             name="create_offer",
             description="Create a new offer with positions. All offers are created with a default contact and should be reassigned manually in Smallinvoice.",
-            inputSchema={
+            input_schema={
                 "type": "object",
                 "properties": {
                     "positions": {
@@ -273,7 +280,7 @@ async def list_tools() -> list[Tool]:
         Tool(
             name="update_offer",
             description="Update an existing offer. Only provided fields will be updated.",
-            inputSchema={
+            input_schema={
                 "type": "object",
                 "properties": {
                     "offer_id": {
@@ -355,7 +362,7 @@ async def list_tools() -> list[Tool]:
         Tool(
             name="list_invoices",
             description="List invoices from Smallinvoice with optional search query",
-            inputSchema={
+            input_schema={
                 "type": "object",
                 "properties": {
                     "query": {
@@ -374,7 +381,7 @@ async def list_tools() -> list[Tool]:
         Tool(
             name="get_invoice",
             description="Get details of a specific invoice by ID",
-            inputSchema={
+            input_schema={
                 "type": "object",
                 "properties": {
                     "invoice_id": {
@@ -393,7 +400,7 @@ async def list_tools() -> list[Tool]:
                 "output_path the file is written to SMALLINVOICE_PDF_DIR, or a "
                 "temp folder when that is not configured."
             ),
-            inputSchema={
+            input_schema={
                 "type": "object",
                 "properties": {
                     "invoice_id": {
@@ -419,7 +426,7 @@ async def list_tools() -> list[Tool]:
                 "as an open receivable. Status codes: DR draft, S sent (issued), "
                 "P paid, D deleted."
             ),
-            inputSchema={
+            input_schema={
                 "type": "object",
                 "properties": {
                     "invoice_id": {
@@ -445,7 +452,7 @@ async def list_tools() -> list[Tool]:
                 "mail. Note: newly created contacts appear in this search only after "
                 "a few seconds; use get_contact with the id right after create_contact."
             ),
-            inputSchema={
+            input_schema={
                 "type": "object",
                 "properties": {
                     "query": {
@@ -464,7 +471,7 @@ async def list_tools() -> list[Tool]:
         Tool(
             name="get_contact",
             description="Get one contact including its addresses, e.g. to check the stored address before invoicing.",
-            inputSchema={
+            input_schema={
                 "type": "object",
                 "properties": {
                     "contact_id": {
@@ -484,7 +491,7 @@ async def list_tools() -> list[Tool]:
                 "new contact_id and main_address_id for use on "
                 "create_invoice/create_offer."
             ),
-            inputSchema={
+            input_schema={
                 "type": "object",
                 "properties": {
                     "name": {
@@ -545,7 +552,7 @@ async def list_tools() -> list[Tool]:
                 "Update an existing contact. Only the fields given are changed; "
                 "address fields update the contact's main address."
             ),
-            inputSchema={
+            input_schema={
                 "type": "object",
                 "properties": {
                     "contact_id": {
@@ -592,7 +599,7 @@ async def list_tools() -> list[Tool]:
                 "Delete a contact. Smallinvoice rejects this while documents "
                 "(invoices, offers) still reference the contact."
             ),
-            inputSchema={
+            input_schema={
                 "type": "object",
                 "properties": {
                     "contact_id": {
@@ -606,7 +613,7 @@ async def list_tools() -> list[Tool]:
         Tool(
             name="list_isrs",
             description="List configured QR/ISR payment slips (e.g. QR-bill) with their ids, for use as isr_id on invoices.",
-            inputSchema={
+            input_schema={
                 "type": "object",
                 "properties": {},
                 "required": [],
@@ -621,7 +628,7 @@ async def list_tools() -> list[Tool]:
                 "slip (e.g. QR-bill) is attached automatically unless isr_id is "
                 "overridden. Use list_contacts to look up a contact_id by name."
             ),
-            inputSchema={
+            input_schema={
                 "type": "object",
                 "properties": {
                     "positions": {
@@ -729,7 +736,7 @@ async def list_tools() -> list[Tool]:
         Tool(
             name="update_invoice",
             description="Update an existing invoice. Only provided fields will be updated.",
-            inputSchema={
+            input_schema={
                 "type": "object",
                 "properties": {
                     "invoice_id": {
@@ -839,7 +846,6 @@ async def list_tools() -> list[Tool]:
     ]
 
 
-@server.call_tool()
 async def call_tool(name: str, arguments: dict[str, Any]) -> list[TextContent]:
     """Handle tool calls."""
     client = get_client()
@@ -1201,6 +1207,64 @@ async def call_tool(name: str, arguments: dict[str, Any]) -> list[TextContent]:
 
     except Exception as e:
         return [TextContent(type="text", text=f"Error: {str(e)}")]
+
+
+# --- MCP protocol layer ----------------------------------------------------
+#
+# mcp 2.x takes the handlers as constructor arguments and speaks in request
+# params and result objects, where 1.x used decorators and bare return values.
+# These adapters hold that protocol shape at the edge so the handlers above
+# stay plain functions over the smallinvoice API.
+
+
+async def _on_list_resources(
+    ctx: ServerRequestContext, params: PaginatedRequestParams | None
+) -> ListResourcesResult:
+    """Protocol handler for resources/list."""
+    return ListResourcesResult(resources=await list_resources())
+
+
+async def _on_read_resource(
+    ctx: ServerRequestContext, params: ReadResourceRequestParams
+) -> ReadResourceResult:
+    """Protocol handler for resources/read."""
+    uri = str(params.uri)
+    return ReadResourceResult(
+        contents=[
+            TextResourceContents(
+                uri=uri,
+                mime_type="application/json",
+                text=await read_resource(uri),
+            )
+        ]
+    )
+
+
+async def _on_list_tools(
+    ctx: ServerRequestContext, params: PaginatedRequestParams | None
+) -> ListToolsResult:
+    """Protocol handler for tools/list."""
+    return ListToolsResult(tools=await list_tools())
+
+
+async def _on_call_tool(
+    ctx: ServerRequestContext, params: CallToolRequestParams
+) -> CallToolResult:
+    """Protocol handler for tools/call.
+
+    call_tool reports failures as text content, the way it did under 1.x, so
+    there is no is_error to set here.
+    """
+    return CallToolResult(content=await call_tool(params.name, params.arguments or {}))
+
+
+server = Server(
+    "smallinvoice-mcp",
+    on_list_resources=_on_list_resources,
+    on_read_resource=_on_read_resource,
+    on_list_tools=_on_list_tools,
+    on_call_tool=_on_call_tool,
+)
 
 
 async def run_stdio_server() -> None:

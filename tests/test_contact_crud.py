@@ -478,8 +478,8 @@ class TestContactToolsRegistered:
 
     async def test_create_contact_requires_name_and_city(self):
         tool = next(t for t in await list_tools() if t.name == "create_contact")
-        assert tool.inputSchema["required"] == ["name", "city"]
-        assert tool.inputSchema["properties"]["type"]["enum"] == ["C", "P"]
+        assert tool.input_schema["required"] == ["name", "city"]
+        assert tool.input_schema["properties"]["type"]["enum"] == ["C", "P"]
 
 
 class TestServerContactTools:
