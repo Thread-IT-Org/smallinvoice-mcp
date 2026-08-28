@@ -2,7 +2,7 @@
 
 import json
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 import pytest
 
@@ -43,7 +43,7 @@ class TestServerTools:
         assert "create_contact" in tool_names
         assert "update_contact" in tool_names
         assert "delete_contact" in tool_names
-        assert len(tools) == 16
+        assert len(tools) == 17
 
     async def test_list_offers_tool_schema(self):
         """Test list_offers tool has correct schema."""
@@ -423,6 +423,34 @@ class TestLocalTransport:
     def test_server_constants(self):
         """Test server has expected constants."""
         assert server.name == "smallinvoice-mcp"
+
+
+class TestUnitSupport:
+    """Positions can name their unit, and the ids are discoverable."""
+
+    async def test_every_position_schema_exposes_unit_id(self):
+        tools = {t.name: t for t in await list_tools()}
+        for name in ("create_offer", "update_offer", "create_invoice", "update_invoice"):
+            items = tools[name].input_schema["properties"]["positions"]["items"]
+            assert "unit_id" in items["properties"], name
+
+    async def test_list_units_tool_is_registered(self):
+        tools = {t.name: t for t in await list_tools()}
+        assert "list_units" in tools
+        assert tools["list_units"].input_schema["required"] == []
+
+    async def test_list_units_returns_the_catalog(self, mock_env):
+        server_module._client = None
+        units = {"items": [{"id": 3, "name": "Month"}, {"id": 6, "name": "Year"}]}
+
+        with patch.object(server_module, "get_client") as get_client:
+            client = get_client.return_value
+            client.list_units = AsyncMock(return_value=units)
+            result = await call_tool("list_units", {})
+
+        parsed = json.loads(result[0].text)
+        assert [u["id"] for u in parsed] == [3, 6]
+        server_module._client = None
 
 
 class TestProtocolHandlers:

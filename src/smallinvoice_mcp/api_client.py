@@ -297,7 +297,11 @@ class SmallInvoiceClient:
                 "price": pos.get("price", 0.0),
                 "amount": pos.get("amount", 1.0),
                 "vat": pos.get("vat", 0),
-                "unit_id": 7 if is_product else 1,
+                # An explicit unit wins; otherwise services are billed per hour
+                # and products per item. Smallinvoice renders the built-in units
+                # in the document language, so 3 prints "Monat" and 6 "Jahr" on
+                # a German document.
+                "unit_id": pos.get("unit_id") or (7 if is_product else 1),
             })
         return built
 
@@ -609,6 +613,17 @@ class SmallInvoiceClient:
         """Delete one address of a contact."""
         return await self._request(
             "DELETE", f"/contacts/{contact_id}/addresses/{address_id}"
+        )
+
+    async def list_units(self) -> dict[str, Any]:
+        """List the units positions can be billed in.
+
+        Returns:
+            API response with the unit ids and names. Built-in units carry
+            ``custom: false`` and are rendered in the document language.
+        """
+        return await self._request(
+            "GET", "/catalog/configuration/units", params={"limit": 100}
         )
 
     async def list_isrs(self) -> dict[str, Any]:

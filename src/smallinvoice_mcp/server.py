@@ -240,6 +240,10 @@ async def list_tools() -> list[Tool]:
                                     "type": "boolean",
                                     "description": "Set to true for products/hardware (uses piece unit), false for services (uses hour unit)",
                                 },
+                                "unit_id": {
+                                    "type": "integer",
+                                    "description": "Unit for this line: 1 hour, 2 day, 3 month, 4 quarter, 6 year, 7 item, 13 flat rate. Overrides the is_product default and renders in the document language, so 3 prints Monat, 6 Jahr and 13 Pauschale on a German document. Units are scoped: 1/2/3/4/6 are service units and only stick with is_product false (smallinvoice silently falls back to 7 otherwise), 7 is a product unit, 13 fits both. The rendered document groups services and products into separate blocks, so mixing is_product across positions reorders them. Use list_units for the full list with scopes.",
+                                },
                             },
                             "required": ["name", "price"],
                         },
@@ -331,6 +335,10 @@ async def list_tools() -> list[Tool]:
                                 "is_product": {
                                     "type": "boolean",
                                     "description": "Set to true for products/hardware (uses piece unit), false for services (uses hour unit)",
+                                },
+                                "unit_id": {
+                                    "type": "integer",
+                                    "description": "Unit for this line: 1 hour, 2 day, 3 month, 4 quarter, 6 year, 7 item, 13 flat rate. Overrides the is_product default and renders in the document language, so 3 prints Monat, 6 Jahr and 13 Pauschale on a German document. Units are scoped: 1/2/3/4/6 are service units and only stick with is_product false (smallinvoice silently falls back to 7 otherwise), 7 is a product unit, 13 fits both. The rendered document groups services and products into separate blocks, so mixing is_product across positions reorders them. Use list_units for the full list with scopes.",
                                 },
                             },
                             "required": ["name", "price"],
@@ -632,6 +640,15 @@ async def list_tools() -> list[Tool]:
             },
         ),
         Tool(
+            name="list_units",
+            description="List the units a position can be billed in (hour, month, year, item, ...) with their ids, for use as unit_id on positions.",
+            input_schema={
+                "type": "object",
+                "properties": {},
+                "required": [],
+            },
+        ),
+        Tool(
             name="list_isrs",
             description="List configured QR/ISR payment slips (e.g. QR-bill) with their ids, for use as isr_id on invoices.",
             input_schema={
@@ -683,6 +700,10 @@ async def list_tools() -> list[Tool]:
                                 "is_product": {
                                     "type": "boolean",
                                     "description": "Set to true for products/hardware (uses piece unit), false for services (uses hour unit)",
+                                },
+                                "unit_id": {
+                                    "type": "integer",
+                                    "description": "Unit for this line: 1 hour, 2 day, 3 month, 4 quarter, 6 year, 7 item, 13 flat rate. Overrides the is_product default and renders in the document language, so 3 prints Monat, 6 Jahr and 13 Pauschale on a German document. Units are scoped: 1/2/3/4/6 are service units and only stick with is_product false (smallinvoice silently falls back to 7 otherwise), 7 is a product unit, 13 fits both. The rendered document groups services and products into separate blocks, so mixing is_product across positions reorders them. Use list_units for the full list with scopes.",
                                 },
                             },
                             "required": ["name", "price"],
@@ -795,6 +816,10 @@ async def list_tools() -> list[Tool]:
                                 "is_product": {
                                     "type": "boolean",
                                     "description": "Set to true for products/hardware (uses piece unit), false for services (uses hour unit)",
+                                },
+                                "unit_id": {
+                                    "type": "integer",
+                                    "description": "Unit for this line: 1 hour, 2 day, 3 month, 4 quarter, 6 year, 7 item, 13 flat rate. Overrides the is_product default and renders in the document language, so 3 prints Monat, 6 Jahr and 13 Pauschale on a German document. Units are scoped: 1/2/3/4/6 are service units and only stick with is_product false (smallinvoice silently falls back to 7 otherwise), 7 is a product unit, 13 fits both. The rendered document groups services and products into separate blocks, so mixing is_product across positions reorders them. Use list_units for the full list with scopes.",
                                 },
                             },
                             "required": ["name", "price"],
@@ -1151,6 +1176,15 @@ async def call_tool(name: str, arguments: dict[str, Any]) -> list[TextContent]:
             await client.delete_contact(contact_id)
             return [
                 TextContent(type="text", text=f"Contact {contact_id} deleted.")
+            ]
+
+        elif name == "list_units":
+            result = await client.list_units()
+            return [
+                TextContent(
+                    type="text",
+                    text=json.dumps(result.get("items", result), indent=2, ensure_ascii=False),
+                )
             ]
 
         elif name == "list_isrs":

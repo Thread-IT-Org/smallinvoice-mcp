@@ -241,6 +241,44 @@ class TestPositionBuilding:
 
         await api_client.close()
 
+    async def test_explicit_unit_id_wins_over_is_product(
+        self, api_client, mock_api_with_request_capture
+    ):
+        """Recurring lines are billed per month or year, not per piece."""
+        mock, captured = mock_api_with_request_capture
+
+        await api_client.create_offer(
+            positions=[
+                {"name": "Lizenz", "price": 100, "is_product": True, "unit_id": 6},
+                {"name": "Abo", "price": 10, "amount": 12, "is_product": True, "unit_id": 3},
+                {"name": "Beratung", "price": 110, "unit_id": 2},
+            ]
+        )
+
+        positions = captured[0]["content"]["positions"]
+        assert [p["unit_id"] for p in positions] == [6, 3, 2]
+        # catalog_type still follows is_product, it is a separate concern
+        assert [p["catalog_type"] for p in positions] == ["P", "P", "S"]
+
+        await api_client.close()
+
+    async def test_unit_id_falls_back_to_the_is_product_default(
+        self, api_client, mock_api_with_request_capture
+    ):
+        mock, captured = mock_api_with_request_capture
+
+        await api_client.create_offer(
+            positions=[
+                {"name": "Service", "price": 1, "unit_id": None},
+                {"name": "Ware", "price": 1, "is_product": True},
+            ]
+        )
+
+        positions = captured[0]["content"]["positions"]
+        assert [p["unit_id"] for p in positions] == [1, 7]
+
+        await api_client.close()
+
     async def test_create_offer_mixed_positions(
         self,
         api_client,
