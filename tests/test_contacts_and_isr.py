@@ -153,6 +153,71 @@ class TestContactAssignment:
             await client.close()
 
 
+class TestListContactNames:
+    """The list endpoints name the customer, not just its id."""
+
+    async def test_invoice_list_asks_for_the_contact_name(self, mock_env):
+        with respx.mock(assert_all_called=False) as mock:
+            _token(mock)
+            route = mock.get(f"{BASE}/receivables/invoices").mock(
+                return_value=Response(200, json={"items": []})
+            )
+            client = SmallInvoiceClient()
+            await client.list_invoices()
+
+            assert route.calls.last.request.url.params["with"] == "positions,contact_name"
+            await client.close()
+
+    async def test_offer_list_asks_for_the_contact_name(self, mock_env):
+        with respx.mock(assert_all_called=False) as mock:
+            _token(mock)
+            route = mock.get(f"{BASE}/receivables/offers").mock(
+                return_value=Response(200, json={"items": []})
+            )
+            client = SmallInvoiceClient()
+            await client.list_offers()
+
+            assert route.calls.last.request.url.params["with"] == "positions,contact_name"
+            await client.close()
+
+    async def test_list_invoices_tool_shows_the_name(self, mock_env):
+        """Without this a draft in the list cannot be told apart by customer."""
+        server_module._client = None
+        listing = {"items": [{
+            "id": 1, "number": "10003", "contact_name": "Beispiel GmbH",
+            "date": "2026-08-27", "due": "2026-09-11", "total": 110.0,
+            "total_paid": 0.0, "currency": "CHF", "status": "DR",
+        }]}
+        with respx.mock(assert_all_called=False) as mock:
+            _token(mock)
+            mock.get(f"{BASE}/receivables/invoices").mock(
+                return_value=Response(200, json=listing)
+            )
+            result = await call_tool("list_invoices", {})
+
+        parsed = json.loads(result[0].text)
+        assert parsed["invoices"][0]["contact_name"] == "Beispiel GmbH"
+        server_module._client = None
+
+    async def test_list_offers_tool_shows_the_name(self, mock_env):
+        server_module._client = None
+        listing = {"items": [{
+            "id": 2, "number": "10004", "contact_name": "Fahrschule Muster",
+            "date": "2026-08-29", "valid_until": "2026-09-30", "total": 6494.7,
+            "currency": "CHF", "status": "DR",
+        }]}
+        with respx.mock(assert_all_called=False) as mock:
+            _token(mock)
+            mock.get(f"{BASE}/receivables/offers").mock(
+                return_value=Response(200, json=listing)
+            )
+            result = await call_tool("list_offers", {})
+
+        parsed = json.loads(result[0].text)
+        assert parsed["offers"][0]["contact_name"] == "Fahrschule Muster"
+        server_module._client = None
+
+
 class TestOfferContactAssignment:
     """Offers take a contact the same way invoices do."""
 

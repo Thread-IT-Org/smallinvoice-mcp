@@ -683,7 +683,11 @@ class SmallInvoiceClient:
         params: dict[str, Any] = {
             "limit": min(limit, 200),
             "offset": offset,
-            "with": "positions",
+            # contact_name comes back only when asked for; without it the list
+            # carries a bare contact_id and the caller cannot tell whose
+            # document is whose. "contact" would work too but returns the whole
+            # contact object per row.
+            "with": "positions,contact_name",
         }
         if query:
             params["q"] = query
@@ -869,7 +873,11 @@ class SmallInvoiceClient:
         params: dict[str, Any] = {
             "limit": min(limit, 200),
             "offset": offset,
-            "with": "positions",
+            # contact_name comes back only when asked for; without it the list
+            # carries a bare contact_id and the caller cannot tell whose
+            # document is whose. "contact" would work too but returns the whole
+            # contact object per row.
+            "with": "positions,contact_name",
         }
         if query:
             params["q"] = query
