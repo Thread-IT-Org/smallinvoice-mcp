@@ -99,47 +99,35 @@ class TestOAuthTokenFlow:
 
 
 # ---------------------------------------------------------------------------
-# 2. CLI arg parsing
-# ---------------------------------------------------------------------------
-
-class TestCliArgs:
-    def test_cli_stdio_by_default(self, mock_env):
+# 2. CLI entry point (local stdio server)
+# --------------------------------------------------------class TestCliArgs:
+    def test_cli_runs_stdio_server(self, mock_env):
         with patch.object(sys, "argv", ["smallinvoice-mcp"]), \
              patch.object(server_module, "asyncio") as mock_asyncio, \
-             patch.object(server_module, "run_stdio_server") as mock_stdio, \
-             patch.object(server_module, "run_http_server") as mock_http:
+             patch.object(server_module, "run_stdio_server") as mock_stdio:
             server_module.main()
         mock_asyncio.run.assert_called_once()
         mock_stdio.assert_called_once()
-        mock_http.assert_not_called()
 
-    def test_cli_http_flag(self, mock_env):
-        with patch.object(sys, "argv", ["smallinvoice-mcp", "--http"]), \
-             patch.object(server_module, "asyncio") as mock_asyncio, \
-             patch.object(server_module, "run_http_server") as mock_http, \
-             patch.object(server_module, "run_stdio_server") as mock_stdio:
-            server_module.main()
-        mock_http.assert_called_once_with("127.0.0.1", 8000)
-        mock_stdio.assert_not_called()
-        mock_asyncio.run.assert_called_once()
-
-    def test_cli_custom_host_and_port(self, mock_env):
-        argv = ["smallinvoice-mcp", "--http", "--host", "0.0.0.0", "--port", "9999"]
-        with patch.object(sys, "argv", argv), \
-             patch.object(server_module, "asyncio"), \
-             patch.object(server_module, "run_http_server") as mock_http:
-            server_module.main()
-        mock_http.assert_called_once_with("0.0.0.0", 9999)
-
-    def test_cli_invalid_port_fails(self, mock_env):
-        with patch.object(sys, "argv", ["smallinvoice-mcp", "--port", "abc"]):
-            with pytest.raises(SystemExit):
-                server_module.main()
+    def test_cli_rejects_unknown_flags(self, mock_env):
+        """Old hosting flags must fail loudly rather than start a stdio server."""
+        for argv in (
+            ["smallinvoice-mcp", "--http"],
+            ["smallinvoice-mcp", "--port", "8000"],
+        ):
+            with patch.object(sys, "argv", argv), \
+                 patch.object(server_module, "run_stdio_server") as mock_stdio:
+                with pytest.raises(SystemExit):
+                    server_module.main()
+                mock_stdio.assert_not_called()
 
     def test_cli_keyboard_interrupt_exits_cleanly(self, mock_env):
         with patch.object(sys, "argv", ["smallinvoice-mcp"]), \
              patch.object(server_module.asyncio, "run", side_effect=KeyboardInterrupt):
             server_module.main()  # Must not raise
+
+
+  # Must not raise
 
 
 # ---------------------------------------------------------------------------

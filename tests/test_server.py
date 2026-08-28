@@ -392,28 +392,24 @@ class TestBusinessConfig:
             server_module._business_config = None
 
 
-class TestHttpServer:
-    """Tests for HTTP server configuration."""
+class TestLocalTransport:
+    """The server runs locally over stdio and offers no hosted transport."""
 
-    def test_server_has_http_mode(self):
-        """Test that server supports HTTP mode via --http flag."""
-        import argparse
+    def test_main_entry_point_exists(self):
+        """Test that the console script entry point exists."""
         from smallinvoice_mcp.server import main
 
-        # Just verify the function exists and has expected structure
         assert callable(main)
-
-    async def test_run_http_server_function_exists(self):
-        """Test that run_http_server function exists."""
-        from smallinvoice_mcp.server import run_http_server
-
-        assert callable(run_http_server)
 
     async def test_run_stdio_server_function_exists(self):
         """Test that run_stdio_server function exists."""
         from smallinvoice_mcp.server import run_stdio_server
 
         assert callable(run_stdio_server)
+
+    def test_no_http_transport(self):
+        """The HTTP/SSE transport is gone; stdio is the only way in."""
+        assert not hasattr(server_module, "run_http_server")
 
     def test_server_constants(self):
         """Test server has expected constants."""

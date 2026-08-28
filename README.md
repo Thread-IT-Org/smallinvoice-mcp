@@ -2,6 +2,8 @@
 
 An MCP (Model Context Protocol) server that enables Claude Code to create and manage offers and invoices in [Smallinvoice](https://www.smallinvoice.ch/).
 
+It runs locally: the MCP client (Claude Code, PyCharm, ...) starts it as a child process and talks to it over stdio. There is nothing to host, no port to bind and no service to keep running, and the API credentials never leave your machine.
+
 ## Features
 
 ### Offers
@@ -96,40 +98,36 @@ SMALLINVOICE_CLIENT_SECRET="op://<vault>/smallinvoice/client_secret"
 
 ## Usage with Claude Code
 
-### Option 1: HTTP/SSE (Recommended)
+The server is launched by the MCP client, so all you configure is the command
+that starts it.
 
-Start the server manually with 1Password credentials, then connect Claude Code via SSE:
+### Option 1: Project `.mcp.json` with 1Password (recommended)
 
-1. Start the server:
-   ```bash
-   op run --env-file=.env -- uv run python -m smallinvoice_mcp.server --http
-   ```
-
-2. Add to your `.mcp.json`:
-   ```json
-   {
-     "mcpServers": {
-       "smallinvoice": {
-         "type": "sse",
-         "url": "http://localhost:8000/sse"
-       }
-     }
-   }
-   ```
-
-This approach keeps credentials in your terminal/IDE and doesn't pass them through Claude Code.
-
-### Option 2: stdio with Environment Variables
-
-Add the server directly to your Claude Code configuration:
+Credentials stay as `op://` references in `.env` and are injected by `op run`
+when the server process starts:
 
 ```json
 {
   "mcpServers": {
     "smallinvoice": {
-      "type": "stdio",
-      "command": "python",
-      "args": ["-m", "smallinvoice_mcp.server"],
+      "command": "op",
+      "args": ["run", "--env-file=.env", "--", "uv", "run", "smallinvoice-mcp"]
+    }
+  }
+}
+```
+
+> `op run` prompts for 1Password unlock when Claude Code starts the server, so
+> be at your machine the first time it launches in a session.
+
+### Option 2: Plain environment variables
+
+```json
+{
+  "mcpServers": {
+    "smallinvoice": {
+      "command": "uv",
+      "args": ["run", "smallinvoice-mcp"],
       "env": {
         "SMALLINVOICE_CLIENT_ID": "your_client_id",
         "SMALLINVOICE_CLIENT_SECRET": "your_client_secret",
@@ -141,10 +139,13 @@ Add the server directly to your Claude Code configuration:
 }
 ```
 
+Without `uv`, use the installed console script (`"command": "smallinvoice-mcp"`)
+or the module (`"command": "python", "args": ["-m", "smallinvoice_mcp.server"]`).
+
 ### Option 3: Claude CLI
 
 ```bash
-claude mcp add smallinvoice --transport stdio -- python -m smallinvoice_mcp.server
+claude mcp add smallinvoice -- uv run smallinvoice-mcp
 ```
 
 ## Example Usage
@@ -184,23 +185,15 @@ pytest tests/test_api_client.py
 
 ### Running the Server Manually
 
-**stdio mode (default):**
+The server speaks stdio and expects an MCP client on the other end, so running
+it by hand is only useful as a smoke test: it starts, waits for JSON-RPC on
+stdin and exits on Ctrl+C.
+
 ```bash
-python -m smallinvoice_mcp.server
+op run --env-file=.env -- uv run smallinvoice-mcp
 ```
 
-**HTTP/SSE mode (standalone server):**
-```bash
-# Start server with 1Password CLI to inject credentials
-op run --env-file=.env -- uv run python -m smallinvoice_mcp.server --http
-
-# Or with explicit environment variables
-uv run python -m smallinvoice_mcp.server --http --host 127.0.0.1 --port 8000
-```
-
-The HTTP server exposes:
-- SSE endpoint: `http://localhost:8000/sse`
-- Messages endpoint: `http://localhost:8000/messages/`
+It takes no arguments; there is no host, port or HTTP mode.
 
 ### PyCharm Configuration
 
