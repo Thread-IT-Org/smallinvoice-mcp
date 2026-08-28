@@ -199,7 +199,12 @@ async def list_tools() -> list[Tool]:
         ),
         Tool(
             name="create_offer",
-            description="Create a new offer with positions. All offers are created with a default contact and should be reassigned manually in Smallinvoice.",
+            description=(
+                "Create a new offer with positions. Pass contact_id to assign the "
+                "customer directly; the main address is resolved automatically "
+                "unless contact_address_id is given. Use list_contacts to look up "
+                "a contact_id by name."
+            ),
             input_schema={
                 "type": "object",
                 "properties": {
@@ -272,6 +277,14 @@ async def list_tools() -> list[Tool]:
                     "notes": {
                         "type": "string",
                         "description": "Internal notes (not shown to customer)",
+                    },
+                    "contact_id": {
+                        "type": "integer",
+                        "description": "Customer contact ID to assign the offer to (look up via list_contacts). Defaults to the configured default contact.",
+                    },
+                    "contact_address_id": {
+                        "type": "integer",
+                        "description": "Specific contact address ID. Optional - auto-resolved from contact_id when omitted.",
                     },
                 },
                 "required": ["positions"],
@@ -354,6 +367,14 @@ async def list_tools() -> list[Tool]:
                     "notes": {
                         "type": "string",
                         "description": "Internal notes",
+                    },
+                    "contact_id": {
+                        "type": "integer",
+                        "description": "Customer contact ID to reassign the offer to (look up via list_contacts). Defaults to the configured default contact.",
+                    },
+                    "contact_address_id": {
+                        "type": "integer",
+                        "description": "Specific contact address ID. Optional - auto-resolved from contact_id when omitted.",
                     },
                 },
                 "required": ["offer_id"],
@@ -898,6 +919,8 @@ async def call_tool(name: str, arguments: dict[str, Any]) -> list[TextContent]:
                 introduction=arguments.get("introduction"),
                 conditions=arguments.get("conditions"),
                 notes=arguments.get("notes"),
+                contact_id=arguments.get("contact_id"),
+                contact_address_id=arguments.get("contact_address_id"),
             )
             offer = result.get("item", {})
             return [
@@ -925,6 +948,8 @@ async def call_tool(name: str, arguments: dict[str, Any]) -> list[TextContent]:
                 introduction=arguments.get("introduction"),
                 conditions=arguments.get("conditions"),
                 notes=arguments.get("notes"),
+                contact_id=arguments.get("contact_id"),
+                contact_address_id=arguments.get("contact_address_id"),
             )
             offer = result.get("item", {})
             return [

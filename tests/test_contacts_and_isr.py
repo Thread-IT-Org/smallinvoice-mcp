@@ -14,6 +14,7 @@ from smallinvoice_mcp.server import call_tool
 BASE = "https://api.smallinvoice.com/v2"
 TOKEN = {"token_type": "Bearer", "expires_in": 43200, "access_token": "t"}
 INVOICE = {"item": {"id": 10, "number": "INV-001", "currency": "CHF", "total": 100.0, "status": "DR"}}
+OFFER = {"item": {"id": 20, "number": "OF-001", "currency": "CHF", "total": 100.0, "status": "DR"}}
 
 
 def _token(mock):
@@ -150,6 +151,170 @@ class TestContactAssignment:
             assert payload["isr_id"] == 42
             assert payload["isr_position"] == "L"
             await client.close()
+
+
+class TestOfferContactAssignment:
+    """Offers take a contact the same way invoices do."""
+
+    async def test_explicit_contact_and_address(self, mock_env):
+        with respx.mock(assert_all_called=False) as mock:
+            _token(mock)
+            route = mock.post(f"{BASE}/receivables/offers").mock(
+                return_value=Response(201, json=OFFER)
+            )
+            # No /addresses route mocked: an explicit address must skip resolution.
+            client = SmallInvoiceClient()
+            await client.create_offer(
+                positions=[{"name": "S", "price": 1}],
+                contact_id=555,
+                contact_address_id=333,
+            )
+
+            payload = json.loads(route.calls.last.request.content)
+            assert payload["contact_id"] == 555
+            assert payload["contact_address_id"] == 333
+            await client.close()
+
+    async def test_contact_id_resolves_main_address(self, mock_env):
+        """Without this the offer would carry the default contact's address."""
+        with respx.mock(assert_all_called=False) as mock:
+            _token(mock)
+            mock.get(f"{BASE}/contacts/555/addresses").mock(
+                return_value=Response(
+                    200,
+                    json={"items": [{"id": 111, "main": False}, {"id": 222, "main": True}]},
+                )
+            )
+            route = mock.post(f"{BASE}/receivables/offers").mock(
+                return_value=Response(201, json=OFFER)
+            )
+            client = SmallInvoiceClient()
+            await client.create_offer(
+                positions=[{"name": "S", "price": 1}], contact_id=555
+            )
+
+            payload = json.loads(route.calls.last.request.content)
+            assert payload["contact_id"] == 555
+            assert payload["contact_address_id"] == 222  # the main address
+            await client.close()
+
+    async def test_address_falls_back_to_default_when_resolution_fails(self, mock_env):
+        with respx.mock(assert_all_called=False) as mock:
+            _token(mock)
+            mock.get(f"{BASE}/contacts/555/addresses").mock(
+                return_value=Response(200, json={"items": []})
+            )
+            mock.get(f"{BASE}/contacts/555").mock(
+                return_value=Response(200, json={"item": {"id": 555}})
+            )
+            route = mock.post(f"{BASE}/receivables/offers").mock(
+                return_value=Response(201, json=OFFER)
+            )
+            client = SmallInvoiceClient()  # default_address_id = 67890 from mock_env
+            await client.create_offer(
+                positions=[{"name": "S", "price": 1}], contact_id=555
+            )
+
+            payload = json.loads(route.calls.last.request.content)
+            assert payload["contact_address_id"] == 67890
+            await client.close()
+
+    async def test_no_contact_keeps_the_configured_defaults(self, mock_env):
+        with respx.mock(assert_all_called=False) as mock:
+            _token(mock)
+            route = mock.post(f"{BASE}/receivables/offers").mock(
+                return_value=Response(201, json=OFFER)
+            )
+            client = SmallInvoiceClient()
+            await client.create_offer(positions=[{"name": "S", "price": 1}])
+
+            payload = json.loads(route.calls.last.request.content)
+            assert payload["contact_id"] == 12345
+            assert payload["contact_address_id"] == 67890
+            await client.close()
+
+    async def test_update_offer_reassigns_contact(self, mock_env):
+        with respx.mock(assert_all_called=False) as mock:
+            _token(mock)
+            mock.get(f"{BASE}/contacts/555/addresses").mock(
+                return_value=Response(200, json={"items": [{"id": 222, "main": True}]})
+            )
+            route = mock.put(f"{BASE}/receivables/offers/20").mock(
+                return_value=Response(200, json=OFFER)
+            )
+            client = SmallInvoiceClient()
+            await client.update_offer(offer_id=20, contact_id=555)
+
+            payload = json.loads(route.calls.last.request.content)
+            assert payload["contact_id"] == 555
+            assert payload["contact_address_id"] == 222
+            await client.close()
+
+    async def test_update_offer_without_contact_leaves_it_alone(self, mock_env):
+        with respx.mock(assert_all_called=False) as mock:
+            _token(mock)
+            route = mock.put(f"{BASE}/receivables/offers/20").mock(
+                return_value=Response(200, json=OFFER)
+            )
+            client = SmallInvoiceClient()
+            await client.update_offer(offer_id=20, notes="n")
+
+            payload = json.loads(route.calls.last.request.content)
+            assert "contact_id" not in payload
+            assert "contact_address_id" not in payload
+            await client.close()
+
+
+class TestOfferContactTools:
+    """The MCP offer tools expose and forward the contact arguments."""
+
+    async def test_offer_schemas_accept_contact_arguments(self):
+        from smallinvoice_mcp.server import list_tools
+
+        tools = {t.name: t for t in await list_tools()}
+        for name in ("create_offer", "update_offer"):
+            properties = tools[name].input_schema["properties"]
+            assert "contact_id" in properties, name
+            assert "contact_address_id" in properties, name
+        assert "reassigned manually" not in tools["create_offer"].description
+
+    async def test_create_offer_tool_forwards_the_contact(self, mock_env):
+        server_module._client = None
+        with respx.mock(assert_all_called=False) as mock:
+            _token(mock)
+            mock.get(f"{BASE}/contacts/555/addresses").mock(
+                return_value=Response(200, json={"items": [{"id": 222, "main": True}]})
+            )
+            route = mock.post(f"{BASE}/receivables/offers").mock(
+                return_value=Response(201, json=OFFER)
+            )
+            result = await call_tool(
+                "create_offer",
+                {"positions": [{"name": "S", "price": 1}], "contact_id": 555},
+            )
+
+            payload = json.loads(route.calls.last.request.content)
+            assert payload["contact_id"] == 555
+            assert payload["contact_address_id"] == 222
+            assert "Offer created successfully" in result[0].text
+        server_module._client = None
+
+    async def test_update_offer_tool_forwards_the_contact(self, mock_env):
+        server_module._client = None
+        with respx.mock(assert_all_called=False) as mock:
+            _token(mock)
+            route = mock.put(f"{BASE}/receivables/offers/20").mock(
+                return_value=Response(200, json=OFFER)
+            )
+            await call_tool(
+                "update_offer",
+                {"offer_id": 20, "contact_id": 555, "contact_address_id": 333},
+            )
+
+            payload = json.loads(route.calls.last.request.content)
+            assert payload["contact_id"] == 555
+            assert payload["contact_address_id"] == 333
+        server_module._client = None
 
 
 class TestContactAndIsrListing:

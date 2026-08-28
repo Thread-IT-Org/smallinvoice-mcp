@@ -729,9 +729,18 @@ class SmallInvoiceClient:
         if valid_until is None:
             valid_until = (datetime.now() + timedelta(days=30)).strftime("%Y-%m-%d")
 
+        # Resolve the offer address: prefer an explicit one, else the main
+        # address of the chosen contact, else the configured default. Without
+        # this a contact_id would be paired with the default contact's address.
+        resolved_address_id = contact_address_id
+        if not resolved_address_id and contact_id:
+            resolved_address_id = await self._resolve_main_address_id(contact_id)
+        if not resolved_address_id:
+            resolved_address_id = self.default_address_id
+
         payload: dict[str, Any] = {
             "contact_id": contact_id or self.default_contact_id,
-            "contact_address_id": contact_address_id or self.default_address_id,
+            "contact_address_id": resolved_address_id,
             "date": date,
             "valid_until": valid_until,
             "currency": currency,
@@ -767,6 +776,8 @@ class SmallInvoiceClient:
         introduction: str | None = None,
         conditions: str | None = None,
         notes: str | None = None,
+        contact_id: int | None = None,
+        contact_address_id: int | None = None,
     ) -> dict[str, Any]:
         """Update an existing offer.
 
@@ -781,6 +792,9 @@ class SmallInvoiceClient:
             introduction: Introduction text
             conditions: Conditions text
             notes: Internal notes
+            contact_id: Reassign the offer to this contact. When given
+                without contact_address_id, the main address is resolved.
+            contact_address_id: Reassign the offer address
 
         Returns:
             API response with updated offer
@@ -800,6 +814,13 @@ class SmallInvoiceClient:
             payload["language"] = language
         if notes is not None:
             payload["notes"] = notes
+
+        if contact_id is not None:
+            payload["contact_id"] = contact_id
+            if contact_address_id is None:
+                contact_address_id = await self._resolve_main_address_id(contact_id)
+        if contact_address_id is not None:
+            payload["contact_address_id"] = contact_address_id
 
         # Add texts if any text field is provided
         if title is not None or introduction is not None or conditions is not None:
