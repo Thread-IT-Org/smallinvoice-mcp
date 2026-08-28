@@ -12,15 +12,16 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Set up Python
-        uses: actions/setup-python@v5
+      - name: Install uv
+        uses: astral-sh/setup-uv@v6
         with:
-          python-version: '3.12'
+          enable-cache: true
 
+      # --locked fails the run if uv.lock has drifted from pyproject.toml,
+      # so CI tests the dependency versions the lock pins instead of
+      # resolving fresh ones on every push.
       - name: Install dependencies
-        run: |
-          python -m pip install --upgrade pip
-          pip install -e ".[dev]"
+        run: uv sync --locked --extra dev --python 3.12
 
       - name: Run tests
-        run: pytest tests/ -v
+        run: uv run --locked --extra dev pytest tests/ -v
