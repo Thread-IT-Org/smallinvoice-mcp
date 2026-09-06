@@ -231,6 +231,16 @@ async def list_tools() -> list[Tool]:
                                     "description": "Quantity/amount (default: 1)",
                                     "default": 1,
                                 },
+                                "discount_rate": {
+                                    "type": "number",
+                                    "description": "Discount on this line, omitted when not given. With discount_type P it is a percentage (100 makes the line free, e.g. an included service you still want to show); with A it is an absolute amount off the line. Smallinvoice prints price, discount and resulting total, so the concession stays visible on the document.",
+                                },
+                                "discount_type": {
+                                    "type": "string",
+                                    "description": "How discount_rate is read: P percent (default), A absolute amount in the document currency.",
+                                    "enum": ["P", "A"],
+                                    "default": "P",
+                                },
                                 "vat": {
                                     "type": "number",
                                     "description": "VAT rate in percent (default: 0 - company not VAT registered)",
@@ -326,6 +336,16 @@ async def list_tools() -> list[Tool]:
                                     "type": "number",
                                     "description": "Quantity/amount",
                                     "default": 1,
+                                },
+                                "discount_rate": {
+                                    "type": "number",
+                                    "description": "Discount on this line, omitted when not given. With discount_type P it is a percentage (100 makes the line free, e.g. an included service you still want to show); with A it is an absolute amount off the line. Smallinvoice prints price, discount and resulting total, so the concession stays visible on the document.",
+                                },
+                                "discount_type": {
+                                    "type": "string",
+                                    "description": "How discount_rate is read: P percent (default), A absolute amount in the document currency.",
+                                    "enum": ["P", "A"],
+                                    "default": "P",
                                 },
                                 "vat": {
                                     "type": "number",
@@ -692,6 +712,16 @@ async def list_tools() -> list[Tool]:
                                     "description": "Quantity/amount (default: 1)",
                                     "default": 1,
                                 },
+                                "discount_rate": {
+                                    "type": "number",
+                                    "description": "Discount on this line, omitted when not given. With discount_type P it is a percentage (100 makes the line free, e.g. an included service you still want to show); with A it is an absolute amount off the line. Smallinvoice prints price, discount and resulting total, so the concession stays visible on the document.",
+                                },
+                                "discount_type": {
+                                    "type": "string",
+                                    "description": "How discount_rate is read: P percent (default), A absolute amount in the document currency.",
+                                    "enum": ["P", "A"],
+                                    "default": "P",
+                                },
                                 "vat": {
                                     "type": "number",
                                     "description": "VAT rate in percent (default: 0 - company not VAT registered)",
@@ -807,6 +837,16 @@ async def list_tools() -> list[Tool]:
                                     "type": "number",
                                     "description": "Quantity/amount",
                                     "default": 1,
+                                },
+                                "discount_rate": {
+                                    "type": "number",
+                                    "description": "Discount on this line, omitted when not given. With discount_type P it is a percentage (100 makes the line free, e.g. an included service you still want to show); with A it is an absolute amount off the line. Smallinvoice prints price, discount and resulting total, so the concession stays visible on the document.",
+                                },
+                                "discount_type": {
+                                    "type": "string",
+                                    "description": "How discount_rate is read: P percent (default), A absolute amount in the document currency.",
+                                    "enum": ["P", "A"],
+                                    "default": "P",
                                 },
                                 "vat": {
                                     "type": "number",

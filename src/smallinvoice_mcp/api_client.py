@@ -289,7 +289,7 @@ class SmallInvoiceClient:
         built = []
         for pos in positions:
             is_product = pos.get("is_product", False)
-            built.append({
+            line = {
                 "type": pos.get("type", "N"),
                 "catalog_type": "P" if is_product else "S",
                 "name": pos.get("name", ""),
@@ -302,7 +302,15 @@ class SmallInvoiceClient:
                 # in the document language, so 3 prints "Monat" and 6 "Jahr" on
                 # a German document.
                 "unit_id": pos.get("unit_id") or (7 if is_product else 1),
-            })
+            }
+            # A discount is only sent when asked for: smallinvoice prints the
+            # line price, the reduction and the resulting total, which is how a
+            # concession stays visible on the document. "P" takes a percentage
+            # (100 makes the line free), "A" an absolute amount off the line.
+            if pos.get("discount_rate") is not None:
+                line["discount_rate"] = pos["discount_rate"]
+                line["discount_type"] = pos.get("discount_type", "P")
+            built.append(line)
         return built
 
     async def list_contacts(

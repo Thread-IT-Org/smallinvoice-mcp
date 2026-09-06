@@ -453,6 +453,17 @@ class TestUnitSupport:
         server_module._client = None
 
 
+class TestDiscountSupport:
+    """Positions can carry a visible discount."""
+
+    async def test_every_position_schema_exposes_the_discount_fields(self):
+        tools = {t.name: t for t in await list_tools()}
+        for name in ("create_offer", "update_offer", "create_invoice", "update_invoice"):
+            props = tools[name].input_schema["properties"]["positions"]["items"]["properties"]
+            assert "discount_rate" in props, name
+            assert props["discount_type"]["enum"] == ["P", "A"], name
+
+
 class TestProtocolHandlers:
     """The mcp 2.x adapters that wrap the handlers in protocol results.
 

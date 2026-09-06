@@ -279,6 +279,41 @@ class TestPositionBuilding:
 
         await api_client.close()
 
+    async def test_discount_is_forwarded_with_percent_by_default(
+        self, api_client, mock_api_with_request_capture
+    ):
+        """A 100% line keeps an included service visible on the document."""
+        mock, captured = mock_api_with_request_capture
+
+        await api_client.create_offer(
+            positions=[
+                {"name": "Wartung inklusive", "price": 100, "discount_rate": 100},
+                {"name": "Webapp", "price": 1000, "discount_rate": 50,
+                 "discount_type": "A"},
+            ]
+        )
+
+        positions = captured[0]["content"]["positions"]
+        assert positions[0]["discount_rate"] == 100
+        assert positions[0]["discount_type"] == "P"
+        assert positions[1]["discount_rate"] == 50
+        assert positions[1]["discount_type"] == "A"
+
+        await api_client.close()
+
+    async def test_no_discount_keys_without_a_discount(
+        self, api_client, mock_api_with_request_capture
+    ):
+        mock, captured = mock_api_with_request_capture
+
+        await api_client.create_offer(positions=[{"name": "S", "price": 1}])
+
+        position = captured[0]["content"]["positions"][0]
+        assert "discount_rate" not in position
+        assert "discount_type" not in position
+
+        await api_client.close()
+
     async def test_create_offer_mixed_positions(
         self,
         api_client,
