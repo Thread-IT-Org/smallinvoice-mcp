@@ -43,7 +43,8 @@ class TestServerTools:
         assert "create_contact" in tool_names
         assert "update_contact" in tool_names
         assert "delete_contact" in tool_names
-        assert len(tools) == 17
+        assert "change_offer_status" in tool_names
+        assert len(tools) == 18
 
     async def test_list_offers_tool_schema(self):
         """Test list_offers tool has correct schema."""

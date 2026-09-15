@@ -957,6 +957,32 @@ class SmallInvoiceClient:
             json={"status": normalized},
         )
 
+    async def change_offer_status(self, offer_id: int, status: str) -> dict[str, Any]:
+        """Change the status of an offer, e.g. from draft to sent.
+
+        Args:
+            offer_id: The offer ID
+            status: Target status code. Observed codes: ``DR`` draft,
+                ``S`` sent, ``DE`` declined, ``D`` deleted. The API is the
+                authority and rejects anything it does not accept.
+
+        Returns:
+            API response with the updated offer
+
+        Raises:
+            ValueError: No status was given
+            httpx.HTTPStatusError: The API rejected the transition
+        """
+        normalized = (status or "").strip().upper()
+        if not normalized:
+            raise ValueError("A status code is required, e.g. S for sent")
+
+        return await self._request(
+            "PATCH",
+            f"/receivables/offers/{offer_id}/change-status",
+            json={"status": normalized},
+        )
+
     async def create_invoice(
         self,
         positions: list[dict[str, Any]],

@@ -469,6 +469,32 @@ async def list_tools() -> list[Tool]:
             },
         ),
         Tool(
+            name="change_offer_status",
+            description=(
+                "Change an offer's status, e.g. from draft to sent after mailing "
+                "it to the customer. Status codes seen in this account: DR draft, "
+                "S sent, DE declined, D deleted. The API rejects anything it does "
+                "not accept."
+            ),
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "offer_id": {
+                        "type": "integer",
+                        "description": "The ID of the offer to update",
+                    },
+                    "status": {
+                        "type": "string",
+                        "description": (
+                            "Target status code: DR (draft), S (sent), "
+                            "DE (declined), D (deleted)"
+                        ),
+                    },
+                },
+                "required": ["offer_id", "status"],
+            },
+        ),
+        Tool(
             name="change_invoice_status",
             description=(
                 "Change an invoice's status, e.g. from draft to sent so it counts "
@@ -1084,6 +1110,23 @@ async def call_tool(name: str, arguments: dict[str, Any]) -> list[TextContent]:
                         indent=2,
                         ensure_ascii=False,
                     ),
+                )
+            ]
+
+        elif name == "change_offer_status":
+            result = await client.change_offer_status(
+                offer_id=arguments["offer_id"],
+                status=arguments["status"],
+            )
+            offer = result.get("item", {})
+            return [
+                TextContent(
+                    type="text",
+                    text=f"Offer status changed!\n\n"
+                    f"ID: {offer.get('id')}\n"
+                    f"Number: {offer.get('number')}\n"
+                    f"Status: {offer.get('status')}\n"
+                    f"Total: {offer.get('currency')} {offer.get('total')}",
                 )
             ]
 
