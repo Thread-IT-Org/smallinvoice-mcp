@@ -97,7 +97,9 @@ def default_pdf_dir() -> Path:
     return Path(tempfile.gettempdir()) / "smallinvoice-pdfs"
 
 
-def sanitize_pdf_filename(name: str | None, invoice_id: int) -> str:
+def sanitize_pdf_filename(
+    name: str | None, document_id: int, kind: str = "invoice"
+) -> str:
     """Turn an API-suggested filename into a safe local one.
 
     The API sends names like ``Invoice_10001.pdf``, but nothing guarantees
@@ -107,7 +109,7 @@ def sanitize_pdf_filename(name: str | None, invoice_id: int) -> str:
     candidate = (name or "").replace("\\", "/").split("/")[-1].strip()
     candidate = re.sub(r'[\x00-\x1f<>:"|?*]', "_", candidate).strip(" .")
     if not candidate:
-        candidate = f"invoice_{invoice_id}"
+        candidate = f"{kind}_{document_id}"
     if not candidate.lower().endswith(".pdf"):
         candidate = f"{candidate}.pdf"
     return candidate
@@ -192,6 +194,33 @@ async def list_tools() -> list[Tool]:
                     "offer_id": {
                         "type": "integer",
                         "description": "The ID of the offer to retrieve",
+                    },
+                },
+                "required": ["offer_id"],
+            },
+        ),
+        Tool(
+            name="get_offer_pdf",
+            description=(
+                "Download the rendered PDF of an offer and save it locally, e.g. to "
+                "attach it to an email. Returns the absolute file path. Without "
+                "output_path the file is written to SMALLINVOICE_PDF_DIR, or a "
+                "temp folder when that is not configured."
+            ),
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "offer_id": {
+                        "type": "integer",
+                        "description": "The ID of the offer to download",
+                    },
+                    "output_path": {
+                        "type": "string",
+                        "description": (
+                            "Where to save the PDF: a directory, or a full file path "
+                            "ending in .pdf. Anything without a .pdf suffix is treated "
+                            "as a directory. Missing directories are created."
+                        ),
                     },
                 },
                 "required": ["offer_id"],
@@ -998,6 +1027,29 @@ async def call_tool(name: str, arguments: dict[str, Any]) -> list[TextContent]:
             result = await client.get_offer(offer_id)
             offer = result.get("item", {})
             return [TextContent(type="text", text=json.dumps(offer, indent=2))]
+
+        elif name == "get_offer_pdf":
+            offer_id = arguments["offer_id"]
+            document = await client.get_offer_pdf(offer_id)
+            filename = sanitize_pdf_filename(document.filename, offer_id, kind="offer")
+            target = resolve_pdf_path(arguments.get("output_path"), filename)
+            target.write_bytes(document.content)
+            return [
+                TextContent(
+                    type="text",
+                    text=json.dumps(
+                        {
+                            "offer_id": offer_id,
+                            "path": str(target),
+                            "filename": target.name,
+                            "size_bytes": len(document.content),
+                            "content_type": document.content_type,
+                        },
+                        indent=2,
+                        ensure_ascii=False,
+                    ),
+                )
+            ]
 
         elif name == "create_offer":
             result = await client.create_offer(

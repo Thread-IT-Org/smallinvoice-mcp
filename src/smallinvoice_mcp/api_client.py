@@ -717,6 +717,30 @@ class SmallInvoiceClient:
             params={"with": "positions,texts"},
         )
 
+    async def get_offer_pdf(self, offer_id: int) -> BinaryDocument:
+        """Fetch the rendered PDF of an offer.
+
+        Args:
+            offer_id: The offer ID
+
+        Returns:
+            The PDF bytes plus the filename the API suggested
+
+        Raises:
+            httpx.HTTPStatusError: the API rejected the request
+            ValueError: the response was not a PDF (e.g. an HTML error page)
+        """
+        document = await self._request_binary(
+            "GET", f"/receivables/offers/{offer_id}/pdf"
+        )
+        if not document.content.startswith(b"%PDF"):
+            raise ValueError(
+                f"Expected a PDF for offer {offer_id} but got "
+                f"{document.content_type or 'no content type'} "
+                f"({len(document.content)} bytes)"
+            )
+        return document
+
     async def create_offer(
         self,
         positions: list[dict[str, Any]],
