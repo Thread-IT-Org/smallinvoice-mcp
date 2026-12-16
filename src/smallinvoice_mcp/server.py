@@ -326,7 +326,7 @@ async def list_tools() -> list[Tool]:
                                 },
                                 "vat": {
                                     "type": "number",
-                                    "description": "VAT rate in percent (default: 0 - company not VAT registered)",
+                                    "description": "VAT rate in percent (default: 0, i.e. no VAT)",
                                     "default": 0,
                                 },
                                 "is_product": {
@@ -481,7 +481,7 @@ async def list_tools() -> list[Tool]:
                     },
                     "contact_id": {
                         "type": "integer",
-                        "description": "Customer contact ID to reassign the offer to (look up via list_contacts). Defaults to the configured default contact.",
+                        "description": "Customer contact ID to reassign the offer to (look up via list_contacts). Leave out to keep the current contact.",
                     },
                     "contact_address_id": {
                         "type": "integer",
@@ -555,7 +555,7 @@ async def list_tools() -> list[Tool]:
             name="change_offer_status",
             description=(
                 "Change an offer's status, e.g. from draft to sent after mailing "
-                "it to the customer. Status codes seen in this account: DR draft, "
+                "it to the customer. Status codes: DR draft, "
                 "S sent, DE declined, D deleted. The API rejects anything it does "
                 "not accept."
             ),
@@ -654,7 +654,7 @@ async def list_tools() -> list[Tool]:
                 "properties": {
                     "name": {
                         "type": "string",
-                        "description": "Company or person name, e.g. 'Muster Montagen GmbH'",
+                        "description": "Company or person name, e.g. 'Muster AG'",
                     },
                     "type": {
                         "type": "string",
@@ -694,7 +694,7 @@ async def list_tools() -> list[Tool]:
                     "street_no": {"type": "string", "description": "House number"},
                     "street2": {"type": "string", "description": "Additional address line"},
                     "postcode": {"type": "string", "description": "Postal code, e.g. 8000"},
-                    "city": {"type": "string", "description": "City, e.g. Musterhausen"},
+                    "city": {"type": "string", "description": "City, e.g. Zürich"},
                     "country": {
                         "type": "string",
                         "description": "Country code (default: CH)",
@@ -779,7 +779,7 @@ async def list_tools() -> list[Tool]:
         ),
         Tool(
             name="list_isrs",
-            description="List configured QR/ISR payment slips (e.g. QR-bill) with their ids, for use as isr_id on invoices.",
+            description="List configured QR/ISR payment slips (e.g. a QR-bill) with their ids, for use as isr_id on invoices.",
             input_schema={
                 "type": "object",
                 "properties": {},
@@ -792,7 +792,7 @@ async def list_tools() -> list[Tool]:
                 "Create a new invoice with positions. Pass contact_id to assign the "
                 "customer directly (the main address is resolved automatically); omit "
                 "it to fall back to the default contact. The configured QR/ISR payment "
-                "slip (e.g. QR-bill) is attached automatically unless isr_id is "
+                "slip (SMALLINVOICE_DEFAULT_ISR_ID) is attached automatically unless isr_id is "
                 "overridden. Use list_contacts to look up a contact_id by name."
             ),
             input_schema={
@@ -833,7 +833,7 @@ async def list_tools() -> list[Tool]:
                                 },
                                 "vat": {
                                     "type": "number",
-                                    "description": "VAT rate in percent (default: 0 - company not VAT registered)",
+                                    "description": "VAT rate in percent (default: 0, i.e. no VAT)",
                                     "default": 0,
                                 },
                                 "is_product": {
@@ -904,7 +904,7 @@ async def list_tools() -> list[Tool]:
                     },
                     "isr_id": {
                         "type": "integer",
-                        "description": "QR/ISR payment slip ID. Defaults to the configured QR-bill; pass to override. Use list_isrs to see options.",
+                        "description": "QR/ISR payment slip ID. Defaults to the configured payment slip (SMALLINVOICE_DEFAULT_ISR_ID); pass to override. Use list_isrs to see options.",
                     },
                     "isr_position": {
                         "type": "string",

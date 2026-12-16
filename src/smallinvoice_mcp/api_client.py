@@ -61,7 +61,7 @@ class SmallInvoiceClient:
         self.default_address_id = default_address_id or int(
             os.environ.get("SMALLINVOICE_DEFAULT_ADDRESS_ID", "0")
         )
-        # Default QR/ISR payment slip applied to new invoices (e.g. QR-bill).
+        # Default QR/ISR payment slip applied to new invoices (a QR-bill configured in smallinvoice).
         self.default_isr_id = default_isr_id or int(
             os.environ.get("SMALLINVOICE_DEFAULT_ISR_ID", "0")
         )
