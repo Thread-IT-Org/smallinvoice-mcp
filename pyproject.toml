@@ -1,8 +1,32 @@
 [project]
 name = "smallinvoice-mcp"
 version = "0.1.0"
-description = "MCP server for managing smallinvoice offers and invoices"
+description = "Unofficial MCP server for the smallinvoice API: offers, invoices, contacts and PDFs"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Thread IT" }]
 requires-python = ">=3.12"
+keywords = [
+    "mcp",
+    "model-context-protocol",
+    "smallinvoice",
+    "invoicing",
+    "claude",
+    "switzerland",
+    "qr-bill",
+]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Developers",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Topic :: Office/Business :: Financial :: Accounting",
+]
 dependencies = [
     "mcp>=2.3,<3",
     "httpx>=0.28.1,<1",
@@ -14,6 +38,12 @@ dev = [
     "pytest-asyncio>=1.5",
     "respx>=0.23.1",
 ]
+
+[project.urls]
+Homepage = "https://github.com/Thread-IT-Org/smallinvoice-mcp"
+Repository = "https://github.com/Thread-IT-Org/smallinvoice-mcp"
+Issues = "https://github.com/Thread-IT-Org/smallinvoice-mcp/issues"
+Changelog = "https://github.com/Thread-IT-Org/smallinvoice-mcp/blob/master/CHANGELOG.md"
 
 [project.scripts]
 smallinvoice-mcp = "smallinvoice_mcp.server:main"

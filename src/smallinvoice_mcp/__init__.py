@@ -1,3 +1,3 @@
-"""Smallinvoice MCP Server - Manage offers and invoices via Claude Code."""
+"""Unofficial MCP server for the smallinvoice API."""
 
 __version__ = "0.1.0"
