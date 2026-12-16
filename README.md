@@ -127,8 +127,18 @@ those and continues with what it was granted, as long as `offer invoice` remains
 
 ### Environment variables
 
-Copy `.env.example` to `.env` (gitignored) or pass the variables through your MCP client
-configuration.
+The server reads these variables from its process environment only; it does not load a
+`.env` file by itself. Put them in the `env` block of your MCP client configuration (see
+[Client setup](#client-setup)), or keep them in a `.env` file (gitignored, start from
+`.env.example`) and have the client start the server through a command that loads it:
+
+- `uv --directory /absolute/path/to/smallinvoice-mcp run --env-file /absolute/path/to/smallinvoice-mcp/.env smallinvoice-mcp`
+  for plain values
+- `op run --env-file=/absolute/path/to/smallinvoice-mcp/.env -- uv --directory /absolute/path/to/smallinvoice-mcp run smallinvoice-mcp`
+  for `op://` references (see [Optional: secrets from 1Password](#optional-secrets-from-1password))
+
+A `.env` file that is not passed this way is ignored, and every tool call then fails for
+missing credentials.
 
 Required:
 

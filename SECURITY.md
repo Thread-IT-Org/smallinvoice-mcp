@@ -4,7 +4,12 @@
 
 Please report security issues privately through GitHub's
 [private vulnerability reporting](https://github.com/Thread-IT-Org/smallinvoice-mcp/security/advisories/new)
-("Report a vulnerability" on the Security tab). Do not open a public issue.
+("Report a vulnerability" on the Security tab). Do not open a public issue
+with the details.
+
+If that form is not available, open a public issue that only asks the
+maintainers for a private contact, without describing the problem, and we
+will get back to you.
 
 Include what you found, how to reproduce it and which version or commit you
 used. We aim to acknowledge reports within a few working days.
