@@ -1,0 +1,13 @@
+{
+  "mcpServers": {
+    "smallinvoice": {
+      "type": "stdio",
+      "command": "uv",
+      "args": ["run", "smallinvoice-mcp"],
+      "env": {
+        "SMALLINVOICE_CLIENT_ID": "${SMALLINVOICE_CLIENT_ID}",
+        "SMALLINVOICE_CLIENT_SECRET": "${SMALLINVOICE_CLIENT_SECRET}"
+      }
+    }
+  }
+}

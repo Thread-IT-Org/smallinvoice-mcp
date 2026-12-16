@@ -47,3 +47,20 @@ endpoint_plain_html.txt
 
 # macOS
 .DS_Store
+
+# Local MCP client config (may hold tokens); see .mcp.json.example
+.mcp.json
+
+# Local environment files; see .env.example
+.env.*
+!.env.example
+
+# Local business profile; see business_config.example.json
+business_config.json
+
+# Customer documents and third-party material: never commit
+pdf/
+*.pdf
+context_docs/
+smallinvoice-swagger*.json
+smallinvoice_api_docs.html
