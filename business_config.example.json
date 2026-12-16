@@ -1,0 +1,25 @@
+{
+  "company": {
+    "name": "Muster AG",
+    "type": "IT services",
+    "region": "Zürich",
+    "vat_registered": false
+  },
+  "offer_defaults": {
+    "language": "de",
+    "currency": "CHF",
+    "vat_rate": 0,
+    "valid_days": 30
+  },
+  "invoice_defaults": {
+    "language": "de",
+    "currency": "CHF",
+    "vat_rate": 0,
+    "due_days": 30
+  },
+  "writing_style": {
+    "rules": [
+      "Example rule: address the customer formally (Sie)"
+    ]
+  }
+}

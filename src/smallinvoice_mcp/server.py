@@ -2,6 +2,7 @@
 
 import argparse
 import asyncio
+import copy
 import json
 import os
 import re
@@ -39,13 +40,66 @@ def get_client() -> SmallInvoiceClient:
     return _client
 
 
+#: Environment variable that points at a business config JSON file.
+BUSINESS_CONFIG_ENV = "SMALLINVOICE_BUSINESS_CONFIG"
+
+#: Filename looked up next to the source checkout and in the user config dir.
+BUSINESS_CONFIG_FILENAME = "business_config.json"
+
+#: Served when no config file is found. It mirrors the defaults the tools
+#: really apply, so the resource never misleads the model.
+DEFAULT_BUSINESS_CONFIG: dict[str, Any] = {
+    "company": {},
+    "offer_defaults": {
+        "language": "de",
+        "currency": "CHF",
+        "vat_rate": 0,
+        "valid_days": 30,
+    },
+    "invoice_defaults": {
+        "language": "de",
+        "currency": "CHF",
+        "vat_rate": 0,
+        "due_days": 30,
+    },
+    "writing_style": {"rules": []},
+}
+
+
+def business_config_candidates() -> list[Path]:
+    """Places a business config file is looked up, in priority order.
+
+    1. ``SMALLINVOICE_BUSINESS_CONFIG`` when set (an explicit choice, so a
+       missing file there is an error rather than a silent fallback).
+    2. ``business_config.json`` in the source checkout root.
+    3. ``~/.config/smallinvoice-mcp/business_config.json``.
+    """
+    configured = os.environ.get(BUSINESS_CONFIG_ENV, "").strip()
+    if configured:
+        return [Path(configured).expanduser()]
+    return [
+        Path(__file__).parent.parent.parent / BUSINESS_CONFIG_FILENAME,
+        Path.home() / ".config" / "smallinvoice-mcp" / BUSINESS_CONFIG_FILENAME,
+    ]
+
+
 def load_business_config() -> dict:
-    """Load business configuration from business_config.json."""
-    config_path = Path(__file__).parent.parent.parent / "business_config.json"
-    if config_path.exists():
-        with open(config_path, "r", encoding="utf-8") as f:
-            return json.load(f)
-    return {}
+    """Load the business configuration, falling back to built-in defaults.
+
+    See :func:`business_config_candidates` for the lookup order. Without any
+    file a copy of :data:`DEFAULT_BUSINESS_CONFIG` is returned.
+    """
+    candidates = business_config_candidates()
+    for config_path in candidates:
+        if config_path.is_file():
+            with open(config_path, "r", encoding="utf-8") as f:
+                return json.load(f)
+    if os.environ.get(BUSINESS_CONFIG_ENV, "").strip():
+        raise FileNotFoundError(
+            f"{BUSINESS_CONFIG_ENV} points to {candidates[0]}, "
+            "but no such file exists"
+        )
+    return copy.deepcopy(DEFAULT_BUSINESS_CONFIG)
 
 
 # Cache the business config
@@ -149,7 +203,7 @@ async def list_resources() -> list[Resource]:
         Resource(
             uri="config://business",
             name="Business Configuration",
-            description="Company info, offer/invoice defaults, and writing style rules for Thread IT",
+            description="Company info, offer/invoice defaults and writing style rules",
             mime_type="application/json",
         )
     ]

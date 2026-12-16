@@ -341,8 +341,83 @@ class TestBusinessConfigEdgeCases:
         assert server_module.get_business_config() == {}
         server_module._business_config = None
 
-    def test_missing_file_returns_empty_dict(self, monkeypatch):
+    def test_missing_file_returns_defaults(self, monkeypatch, tmp_path):
+        monkeypatch.delenv("SMALLINVOICE_BUSINESS_CONFIG", raising=False)
         monkeypatch.setattr(
-            server_module.Path, "exists", lambda self: False
+            server_module, "business_config_candidates",
+            lambda: [tmp_path / "absent.json"],
         )
-        assert server_module.load_business_config() == {}
+        config = server_module.load_business_config()
+        assert config == server_module.DEFAULT_BUSINESS_CONFIG
+        # A copy, so callers cannot mutate the module-level defaults.
+        config["invoice_defaults"]["due_days"] = 99
+        assert server_module.DEFAULT_BUSINESS_CONFIG["invoice_defaults"]["due_days"] == 30
+
+
+class TestBusinessConfigLookup:
+    """Where load_business_config looks for its file."""
+
+    def test_env_var_points_at_file(self, monkeypatch, tmp_path):
+        cfg = tmp_path / "custom.json"
+        cfg.write_text(json.dumps({"company": {"name": "Muster AG"}}), encoding="utf-8")
+        monkeypatch.setenv("SMALLINVOICE_BUSINESS_CONFIG", str(cfg))
+        assert server_module.load_business_config() == {"company": {"name": "Muster AG"}}
+
+    def test_env_var_is_the_only_candidate(self, monkeypatch, tmp_path):
+        monkeypatch.setenv("SMALLINVOICE_BUSINESS_CONFIG", str(tmp_path / "x.json"))
+        assert server_module.business_config_candidates() == [tmp_path / "x.json"]
+
+    def test_env_var_expands_home(self, monkeypatch):
+        monkeypatch.setenv("SMALLINVOICE_BUSINESS_CONFIG", "~/biz.json")
+        [candidate] = server_module.business_config_candidates()
+        assert candidate == server_module.Path.home() / "biz.json"
+
+    def test_env_var_missing_file_raises(self, monkeypatch, tmp_path):
+        missing = tmp_path / "missing.json"
+        monkeypatch.setenv("SMALLINVOICE_BUSINESS_CONFIG", str(missing))
+        with pytest.raises(FileNotFoundError, match="SMALLINVOICE_BUSINESS_CONFIG"):
+            server_module.load_business_config()
+
+    def test_blank_env_var_is_ignored(self, monkeypatch):
+        monkeypatch.setenv("SMALLINVOICE_BUSINESS_CONFIG", "   ")
+        candidates = server_module.business_config_candidates()
+        assert len(candidates) == 2
+
+    def test_default_candidates_order(self, monkeypatch):
+        monkeypatch.delenv("SMALLINVOICE_BUSINESS_CONFIG", raising=False)
+        checkout, user = server_module.business_config_candidates()
+        assert checkout.name == "business_config.json"
+        assert checkout.parent == server_module.Path(server_module.__file__).parent.parent.parent
+        assert user == (
+            server_module.Path.home() / ".config" / "smallinvoice-mcp" / "business_config.json"
+        )
+
+    def test_first_existing_candidate_wins(self, monkeypatch, tmp_path):
+        monkeypatch.delenv("SMALLINVOICE_BUSINESS_CONFIG", raising=False)
+        first = tmp_path / "first.json"
+        second = tmp_path / "second.json"
+        second.write_text('{"source": "second"}', encoding="utf-8")
+        monkeypatch.setattr(
+            server_module, "business_config_candidates", lambda: [first, second]
+        )
+        assert server_module.load_business_config() == {"source": "second"}
+        first.write_text('{"source": "first"}', encoding="utf-8")
+        assert server_module.load_business_config() == {"source": "first"}
+
+    def test_directory_is_not_a_config_file(self, monkeypatch, tmp_path):
+        monkeypatch.delenv("SMALLINVOICE_BUSINESS_CONFIG", raising=False)
+        folder = tmp_path / "business_config.json"
+        folder.mkdir()
+        monkeypatch.setattr(
+            server_module, "business_config_candidates", lambda: [folder]
+        )
+        assert server_module.load_business_config() == server_module.DEFAULT_BUSINESS_CONFIG
+
+    def test_example_file_matches_default_shape(self):
+        example = (
+            server_module.Path(__file__).parent.parent / "business_config.example.json"
+        )
+        data = json.loads(example.read_text(encoding="utf-8"))
+        assert set(data) == set(server_module.DEFAULT_BUSINESS_CONFIG)
+        assert data["offer_defaults"] == server_module.DEFAULT_BUSINESS_CONFIG["offer_defaults"]
+        assert data["invoice_defaults"] == server_module.DEFAULT_BUSINESS_CONFIG["invoice_defaults"]

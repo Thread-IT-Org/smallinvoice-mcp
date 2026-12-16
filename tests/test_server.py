@@ -334,18 +334,17 @@ class TestBusinessConfig:
             assert config["offer_defaults"]["language"] == "de"
             assert config["offer_defaults"]["vat_rate"] == 0
 
-    def test_load_business_config_missing_file(self):
-        """Test loading config when file doesn't exist."""
-        from smallinvoice_mcp.server import load_business_config
-
-        # Create a mock that simulates missing file
-        with patch("pathlib.Path.exists", return_value=False):
-            with patch("pathlib.Path.read_text", side_effect=FileNotFoundError):
-                try:
-                    config = load_business_config()
-                    # If no error, config should be empty or default
-                except FileNotFoundError:
-                    pass  # Expected if file doesn't exist
+    def test_load_business_config_missing_file(self, monkeypatch, tmp_path):
+        """Without a config file the built-in defaults are served."""
+        monkeypatch.delenv("SMALLINVOICE_BUSINESS_CONFIG", raising=False)
+        monkeypatch.setattr(
+            server_module,
+            "business_config_candidates",
+            lambda: [tmp_path / "business_config.json"],
+        )
+        config = server_module.load_business_config()
+        assert config["invoice_defaults"]["currency"] == "CHF"
+        assert config["invoice_defaults"]["vat_rate"] == 0
 
     def test_get_business_config_caching(self, mock_business_config):
         """Test that get_business_config caches results."""
