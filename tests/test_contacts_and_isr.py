@@ -184,7 +184,7 @@ class TestListContactNames:
         """Without this a draft in the list cannot be told apart by customer."""
         server_module._client = None
         listing = {"items": [{
-            "id": 1, "number": "10003", "contact_name": "Beispiel GmbH",
+            "id": 1, "number": "10001", "contact_name": "Beispiel GmbH",
             "date": "2026-08-27", "due": "2026-09-11", "total": 110.0,
             "total_paid": 0.0, "currency": "CHF", "status": "DR",
         }]}
@@ -202,7 +202,7 @@ class TestListContactNames:
     async def test_list_offers_tool_shows_the_name(self, mock_env):
         server_module._client = None
         listing = {"items": [{
-            "id": 2, "number": "10004", "contact_name": "Fahrschule Muster",
+            "id": 2, "number": "10002", "contact_name": "Fahrschule Muster",
             "date": "2026-08-29", "valid_until": "2026-09-30", "total": 6494.7,
             "currency": "CHF", "status": "DR",
         }]}

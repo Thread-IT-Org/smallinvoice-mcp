@@ -287,8 +287,8 @@ class TestPositionBuilding:
 
         await api_client.create_offer(
             positions=[
-                {"name": "Wartung inklusive", "price": 100, "discount_rate": 100},
-                {"name": "Webapp", "price": 1000, "discount_rate": 50,
+                {"name": "Maintenance included", "price": 100, "discount_rate": 100},
+                {"name": "Web app", "price": 1000, "discount_rate": 50,
                  "discount_type": "A"},
             ]
         )
