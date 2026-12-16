@@ -10,6 +10,21 @@ from urllib.parse import unquote
 import httpx
 
 
+def _env_int(name: str) -> int:
+    """Read an optional integer id from the environment.
+
+    Unset or blank means "not configured" (0), so an .env file can keep the
+    variable with an empty value. Anything else must be a whole number.
+    """
+    raw = os.environ.get(name, "").strip()
+    if not raw:
+        return 0
+    try:
+        return int(raw)
+    except ValueError:
+        raise ValueError(f"{name} must be a whole number, got {raw!r}") from None
+
+
 @dataclass
 class TokenInfo:
     """OAuth2 access token information."""
@@ -55,16 +70,14 @@ class SmallInvoiceClient:
     ):
         self.client_id = client_id or os.environ.get("SMALLINVOICE_CLIENT_ID")
         self.client_secret = client_secret or os.environ.get("SMALLINVOICE_CLIENT_SECRET")
-        self.default_contact_id = default_contact_id or int(
-            os.environ.get("SMALLINVOICE_DEFAULT_CONTACT_ID", "0")
+        self.default_contact_id = default_contact_id or _env_int(
+            "SMALLINVOICE_DEFAULT_CONTACT_ID"
         )
-        self.default_address_id = default_address_id or int(
-            os.environ.get("SMALLINVOICE_DEFAULT_ADDRESS_ID", "0")
+        self.default_address_id = default_address_id or _env_int(
+            "SMALLINVOICE_DEFAULT_ADDRESS_ID"
         )
         # Default QR/ISR payment slip applied to new invoices (a QR-bill configured in smallinvoice).
-        self.default_isr_id = default_isr_id or int(
-            os.environ.get("SMALLINVOICE_DEFAULT_ISR_ID", "0")
-        )
+        self.default_isr_id = default_isr_id or _env_int("SMALLINVOICE_DEFAULT_ISR_ID")
         self.default_isr_position = default_isr_position or os.environ.get(
             "SMALLINVOICE_DEFAULT_ISR_POSITION", "L"
         )

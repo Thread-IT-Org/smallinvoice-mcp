@@ -421,3 +421,34 @@ class TestBusinessConfigLookup:
         assert set(data) == set(server_module.DEFAULT_BUSINESS_CONFIG)
         assert data["offer_defaults"] == server_module.DEFAULT_BUSINESS_CONFIG["offer_defaults"]
         assert data["invoice_defaults"] == server_module.DEFAULT_BUSINESS_CONFIG["invoice_defaults"]
+
+
+# ---------------------------------------------------------------------------
+# 8. Optional integer settings from the environment
+# ---------------------------------------------------------------------------
+
+class TestOptionalIntegerEnv:
+    @pytest.mark.parametrize("value", ["", "   "])
+    def test_blank_values_mean_not_configured(self, mock_env, monkeypatch, value):
+        from smallinvoice_mcp.api_client import SmallInvoiceClient
+
+        monkeypatch.setenv("SMALLINVOICE_DEFAULT_CONTACT_ID", value)
+        monkeypatch.setenv("SMALLINVOICE_DEFAULT_ADDRESS_ID", value)
+        monkeypatch.setenv("SMALLINVOICE_DEFAULT_ISR_ID", value)
+        client = SmallInvoiceClient()
+        assert client.default_contact_id == 0
+        assert client.default_address_id == 0
+        assert client.default_isr_id == 0
+
+    def test_whitespace_around_number_is_ignored(self, mock_env, monkeypatch):
+        from smallinvoice_mcp.api_client import SmallInvoiceClient
+
+        monkeypatch.setenv("SMALLINVOICE_DEFAULT_ISR_ID", " 42 ")
+        assert SmallInvoiceClient().default_isr_id == 42
+
+    def test_invalid_value_names_the_variable(self, mock_env, monkeypatch):
+        from smallinvoice_mcp.api_client import SmallInvoiceClient
+
+        monkeypatch.setenv("SMALLINVOICE_DEFAULT_ISR_ID", "abc")
+        with pytest.raises(ValueError, match="SMALLINVOICE_DEFAULT_ISR_ID"):
+            SmallInvoiceClient()
