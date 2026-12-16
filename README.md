@@ -1,324 +1,378 @@
-# Smallinvoice MCP Server
+# smallinvoice MCP server
 
-An MCP (Model Context Protocol) server that enables Claude Code to create and manage offers and invoices in [Smallinvoice](https://www.smallinvoice.ch/).
+[![Tests](https://github.com/Thread-IT-Org/smallinvoice-mcp/actions/workflows/test.yml/badge.svg)](https://github.com/Thread-IT-Org/smallinvoice-mcp/actions/workflows/test.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+![Python 3.12+](https://img.shields.io/badge/python-3.12%2B-blue.svg)
 
-It runs locally: the MCP client (Claude Code, PyCharm, ...) starts it as a child process and talks to it over stdio. There is nothing to host, no port to bind and no service to keep running, and the API credentials never leave your machine.
+An [MCP (Model Context Protocol)](https://modelcontextprotocol.io/) server that lets Claude
+and other MCP clients work with offers, invoices and contacts in
+[smallinvoice](https://www.smallinvoice.ch/), the Swiss invoicing service, through its
+[API v2](https://api.smallinvoice.com/v2/doc/).
+
+> **Unofficial.** This is a community project maintained by Thread IT. It is not
+> affiliated with, endorsed by or supported by smallinvoice. smallinvoice is a trademark
+> of its owner. The server creates, changes and deletes real invoices, offers and
+> contacts in your account: review what your assistant does.
+
+> **Important: smallinvoice API access since December 2026.** On 15 December 2026
+> smallinvoice disclosed a data breach through its API v1. Since then:
+>
+> - All API credentials were regenerated. Client ids and secrets issued before the
+>   incident no longer work: get the new ones from your smallinvoice account.
+> - API v1 and v2 only accept requests from **whitelisted IPv4 addresses**. Ask
+>   smallinvoice support (support@smallinvoice.com) to whitelist the public IPv4 address
+>   of the machine that runs this server.
+>
+> Requests from any other address fail, so this server cannot work until both steps are
+> done. See [Troubleshooting](#troubleshooting).
+
+## Contents
+
+- [How it works](#how-it-works)
+- [Features](#features)
+- [Requirements](#requirements)
+- [Installation](#installation)
+- [Configuration](#configuration)
+- [Client setup](#client-setup)
+- [Tool reference](#tool-reference)
+- [Troubleshooting](#troubleshooting)
+- [Development](#development)
+- [Security](#security)
+- [License](#license)
+
+## How it works
+
+The server runs on your machine. Your MCP client (Claude Code, Claude Desktop or any other
+client) starts it as a child process and talks to it over stdio. There is nothing to host,
+no port to open and no service to keep running. Your API credentials are read from the
+environment and are only sent to the smallinvoice API.
+
+Because the server runs locally, **your machine's public IPv4 address** is the one that
+has to be whitelisted by smallinvoice.
 
 ## Features
 
-### Offers
-- **list_offers** - List and search existing offers
-- **get_offer** - Get details of a specific offer
-- **create_offer** - Create new offers with positions
-- **update_offer** - Update existing offers
+- **Offers**: list, search, read, create, update, change status, download as PDF.
+- **Invoices**: list, search, read, create (with service period), update, change status,
+  download as PDF. A configured QR-bill payment slip is attached to new invoices
+  automatically.
+- **Contacts**: search, read, create with address, update, delete.
+- **Positions**: services or products, units (hour, day, month, year, item, flat rate
+  and more), percent or absolute discounts, VAT per line.
+- **Configuration**: list units and QR/ISR payment slips with their ids.
+- **Business profile**: an optional JSON file with company info, defaults and writing
+  rules, exposed to the model as the `config://business` resource.
 
-### Invoices
-- **list_invoices** - List and search existing invoices
-- **get_invoice** - Get details of a specific invoice
-- **create_invoice** - Create new invoices with positions and service periods
-- **update_invoice** - Update existing invoices
-- **get_invoice_pdf** - Download the rendered invoice PDF and save it locally (e.g. to attach it to an email)
-- **change_invoice_status** - Move an invoice between draft, sent, paid and deleted
+Example prompts:
 
-### Contacts & payment slips
-- **list_contacts** - Search contacts (customers) by name to find a `contact_id`, email and address
-- **get_contact** - Get one contact including its addresses
-- **create_contact** - Create a customer with its address, ready to be invoiced
-- **update_contact** - Change contact fields and the main address
-- **delete_contact** - Remove a contact (rejected while documents reference it)
-- **list_isrs** - List configured QR/ISR payment slips (e.g. QR-bill) with their ids
+```
+Create an invoice for Muster AG for October IT support:
+8 hours remote support at CHF 150 per hour and 2 hours on site at CHF 180.
+Service period 1 to 31 October 2026.
+```
 
-`create_contact` takes the address as flat arguments (`street`, `street_no`, `street2`,
-`postcode`, `city`, `country`, default `CH`) and returns the new `contact_id` plus
-`main_address_id`, which is exactly what `create_invoice`/`create_offer` need. Smallinvoice
-requires a main address, so `name` and `city` are mandatory and a street is expected.
-On `update_contact` any address argument updates the contact's main address in place
-(partial updates keep the other fields); pass `address_id` to target a different one.
+```
+Create an offer for a website relaunch: design 12 hours at CHF 140,
+development as a flat rate of CHF 4'800 with a CHF 300 discount,
+and hosting at CHF 25 per month for 12 months.
+```
 
-> Smallinvoice indexes new contacts with a few seconds of delay: right after `create_contact`
-> the contact is readable by id, while `list_contacts` and the address list can still come
-> back empty. `get_contact` and the invoice address resolution work around this by reading
-> the address by its id, so creating a contact and invoicing it in one go is safe.
+```
+Download the PDF of invoice 10001 to ~/Documents/Invoices and mark it as sent.
+```
 
-Pass `contact_id` to `create_invoice`/`update_invoice` to assign the customer directly
-(the main address is resolved automatically). The configured QR/ISR payment slip
-(`SMALLINVOICE_DEFAULT_ISR_ID`) is attached to new invoices automatically, so no manual
-reassignment or QR setup is needed in the Smallinvoice UI. Omit `contact_id` to fall back
-to the default contact.
+## Requirements
 
-> Looking up contacts requires the API credential to include the `contact` OAuth scope.
-> If it is not granted, the client falls back to the `offer invoice` scope and invoicing
-> still works, but `list_contacts` will be unavailable.
+- Python 3.12 or newer
+- [uv](https://docs.astral.sh/uv/) (recommended) or pip
+- A smallinvoice account with an API v2 client (client id and secret, see below)
+- A static public IPv4 address that smallinvoice has whitelisted for your account
 
 ## Installation
 
 ```bash
-# Clone the repository
-git clone https://github.com/yourusername/smallinvoice-mcp.git
+git clone https://github.com/Thread-IT-Org/smallinvoice-mcp.git
 cd smallinvoice-mcp
+uv sync
+```
 
-# Install dependencies
-pip install -e .
+Without uv: `python -m venv .venv`, activate it, then `pip install -e .`.
 
-# For development (includes test dependencies)
-pip install -e ".[dev]"
+To run without cloning, uv can start the server straight from GitHub:
+
+```bash
+uvx --from git+https://github.com/Thread-IT-Org/smallinvoice-mcp smallinvoice-mcp
 ```
 
 ## Configuration
 
-### Environment Variables
+### Getting API credentials
 
-The server requires the following environment variables:
+1. Log in to smallinvoice.
+2. Go to **Home > Users > API V2** and create a new client.
+3. Grant the scopes `offer`, `invoice`, `contact` and `configuration`.
+4. Copy the client id and client secret.
+5. Ask support@smallinvoice.com to whitelist the public IPv4 address of the machine that
+   runs the server (see the notice at the top).
+
+The server requests all four scopes. If the client lacks some of them, the server drops
+those and continues with what it was granted, as long as `offer invoice` remains:
+
+| Scope | Needed for |
+|-------|------------|
+| `offer` | All offer tools |
+| `invoice` | All invoice tools |
+| `contact` | `list_contacts`, `get_contact`, `create_contact`, `update_contact`, `delete_contact`, and resolving a contact's main address |
+| `configuration` | `list_isrs`, `list_units` |
+
+### Environment variables
+
+Copy `.env.example` to `.env` (gitignored) or pass the variables through your MCP client
+configuration.
+
+Required:
 
 | Variable | Description |
 |----------|-------------|
-| `SMALLINVOICE_CLIENT_ID` | Your Smallinvoice API client ID |
-| `SMALLINVOICE_CLIENT_SECRET` | Your Smallinvoice API client secret |
-| `SMALLINVOICE_DEFAULT_CONTACT_ID` | Default contact ID for new offers/invoices |
-| `SMALLINVOICE_DEFAULT_ADDRESS_ID` | Default address ID for new offers/invoices |
-| `SMALLINVOICE_DEFAULT_ISR_ID` | (Optional) QR/ISR payment slip id attached to new invoices automatically |
-| `SMALLINVOICE_DEFAULT_ISR_POSITION` | (Optional) Payment slip position, default `L` |
-| `SMALLINVOICE_PDF_DIR` | (Optional) Directory `get_invoice_pdf` writes to when no `output_path` is given, default `<temp dir>/smallinvoice-pdfs` |
+| `SMALLINVOICE_CLIENT_ID` | API v2 client id |
+| `SMALLINVOICE_CLIENT_SECRET` | API v2 client secret |
 
-### Using 1Password CLI
+Optional:
 
-If you use 1Password, you can reference secrets directly:
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `SMALLINVOICE_DEFAULT_CONTACT_ID` | unset | Contact used when `create_offer` or `create_invoice` gets no `contact_id` |
+| `SMALLINVOICE_DEFAULT_ADDRESS_ID` | unset | Address used together with the default contact |
+| `SMALLINVOICE_DEFAULT_ISR_ID` | unset | QR/ISR payment slip attached to new invoices (find ids with `list_isrs`) |
+| `SMALLINVOICE_DEFAULT_ISR_POSITION` | `L` | Position of the payment slip on the invoice |
+| `SMALLINVOICE_PDF_DIR` | `<temp dir>/smallinvoice-pdfs` | Where PDFs are saved when no `output_path` is given |
+| `SMALLINVOICE_BUSINESS_CONFIG` | see below | Path to a business config JSON file |
 
-```
-SMALLINVOICE_CLIENT_ID="op://<vault>/smallinvoice/client_id"
-SMALLINVOICE_CLIENT_SECRET="op://<vault>/smallinvoice/client_secret"
-```
+Passing `contact_id` on every create call is the normal way to address a customer. The
+default contact is a convenience for accounts that mostly invoice one customer. Blank
+values count as unset.
 
-### Getting API Credentials
+### Business config (optional)
 
-1. Log in to your Smallinvoice account
-2. Go to **Home** > **Users** > **API V2**
-3. Create a new client with the `offer invoice` scope
-4. Copy the Client ID and Client Secret
+The `config://business` resource gives the model context about your company: profile,
+the defaults for offers and invoices, and writing rules for document texts. The server
+looks for the file in this order:
 
-## Usage with Claude Code
+1. The path in `SMALLINVOICE_BUSINESS_CONFIG` (an error if that file does not exist)
+2. `business_config.json` in the repository root (source checkouts only)
+3. `~/.config/smallinvoice-mcp/business_config.json`
 
-The server is launched by the MCP client, so all you configure is the command
-that starts it.
+Without a file the resource serves built-in defaults. Start from
+[`business_config.example.json`](business_config.example.json):
 
-### Option 1: Project `.mcp.json` with 1Password (recommended)
-
-Credentials stay as `op://` references in `.env` and are injected by `op run`
-when the server process starts:
-
-```json
-{
-  "mcpServers": {
-    "smallinvoice": {
-      "command": "op",
-      "args": ["run", "--env-file=.env", "--", "uv", "run", "smallinvoice-mcp"]
-    }
-  }
-}
+```bash
+cp business_config.example.json business_config.json
 ```
 
-> `op run` prompts for 1Password unlock when Claude Code starts the server, so
-> be at your machine the first time it launches in a session.
+The file is context for the model; the tools themselves do not read it.
 
-### Option 2: Plain environment variables
+> **VAT:** positions default to 0% VAT, which only suits businesses that are not VAT
+> registered. If you charge VAT, tell the assistant the rate (for example 8.1) or put it
+> into your business config and writing rules so it is passed on every position.
+
+## Client setup
+
+Replace `/absolute/path/to/smallinvoice-mcp` with the folder you cloned into.
+
+### Claude Code
+
+```bash
+claude mcp add smallinvoice \
+  -e SMALLINVOICE_CLIENT_ID=your_client_id \
+  -e SMALLINVOICE_CLIENT_SECRET=your_client_secret \
+  -- uv --directory /absolute/path/to/smallinvoice-mcp run smallinvoice-mcp
+```
+
+Or, inside this repository, copy [`.mcp.json.example`](.mcp.json.example) to `.mcp.json`
+(gitignored). It reads the credentials from your shell environment.
+
+### Claude Desktop
+
+Edit `claude_desktop_config.json`:
+
+- macOS: `~/Library/Application Support/Claude/claude_desktop_config.json`
+- Windows: `%APPDATA%\Claude\claude_desktop_config.json`
 
 ```json
 {
   "mcpServers": {
     "smallinvoice": {
       "command": "uv",
-      "args": ["run", "smallinvoice-mcp"],
+      "args": ["--directory", "/absolute/path/to/smallinvoice-mcp", "run", "smallinvoice-mcp"],
       "env": {
         "SMALLINVOICE_CLIENT_ID": "your_client_id",
         "SMALLINVOICE_CLIENT_SECRET": "your_client_secret",
-        "SMALLINVOICE_DEFAULT_CONTACT_ID": "your_contact_id",
-        "SMALLINVOICE_DEFAULT_ADDRESS_ID": "your_address_id"
+        "SMALLINVOICE_DEFAULT_ISR_ID": "123456789"
       }
     }
   }
 }
 ```
 
-Without `uv`, use the installed console script (`"command": "smallinvoice-mcp"`)
-or the module (`"command": "python", "args": ["-m", "smallinvoice_mcp.server"]`).
+Claude Desktop does not use your shell's `PATH`, so you may need the absolute path to `uv`
+(`which uv` on macOS, `where uv` on Windows) as `command`. Restart Claude Desktop after
+editing the file.
 
-### Option 3: Claude CLI
+### Other MCP clients
 
-```bash
-claude mcp add smallinvoice -- uv run smallinvoice-mcp
+Any client that can start a stdio server works. The command is
+`uv --directory /absolute/path/to/smallinvoice-mcp run smallinvoice-mcp`, or
+`smallinvoice-mcp` / `python -m smallinvoice_mcp.server` inside an environment where the
+package is installed. The server takes no arguments.
+
+### Optional: secrets from 1Password
+
+Instead of plain values, keep `op://` references in `.env` (see `.env.example`) and let
+the [1Password CLI](https://developer.1password.com/docs/cli/) inject them when the
+server starts:
+
+```json
+{
+  "mcpServers": {
+    "smallinvoice": {
+      "command": "op",
+      "args": [
+        "run", "--env-file=/absolute/path/to/smallinvoice-mcp/.env", "--",
+        "uv", "--directory", "/absolute/path/to/smallinvoice-mcp", "run", "smallinvoice-mcp"
+      ]
+    }
+  }
+}
 ```
 
-## Example Usage
+`op run` asks you to unlock 1Password when the client starts the server, so be at your
+machine when the client launches.
 
-Once configured, you can ask Claude to create offers and invoices using natural language:
+## Tool reference
 
-```
-Create an offer for M365 Business Premium setup including:
-- Tenant configuration (2 hours at 180 CHF/hour)
-- Mail migration for 10 users (4 hours at 180 CHF/hour)
-- Conditional Access setup (1.5 hours at 180 CHF/hour)
-```
+### Offers
 
-```
-Create an invoice for January IT support:
-- Remote support (8 hours at 150 CHF/hour)
-- On-site visit (3 hours at 180 CHF/hour)
-Service period: 2024-01-01 to 2024-01-31, due in 30 days
-```
+| Tool | Parameters | Notes |
+|------|------------|-------|
+| `list_offers` | `query`, `limit` (20, max 200) | Search and list offers |
+| `get_offer` | **`offer_id`** | Full offer with positions |
+| `get_offer_pdf` | **`offer_id`**, `output_path` | Saves the PDF, returns path, filename and size |
+| `create_offer` | **`positions`**, `date` (today), `valid_until` (+30 days), `currency` (CHF), `language` (de), `title`, `introduction`, `conditions`, `notes`, `contact_id`, `contact_address_id` | Falls back to the default contact without `contact_id` |
+| `update_offer` | **`offer_id`**, plus any `create_offer` field | Only the fields given change |
+| `change_offer_status` | **`offer_id`**, **`status`** | `DR` draft, `S` sent, `DE` declined, `D` deleted |
 
-Claude will use the appropriate tool to generate the offer or invoice with positions.
+### Invoices
+
+| Tool | Parameters | Notes |
+|------|------------|-------|
+| `list_invoices` | `query`, `limit` (20, max 200) | Search and list invoices |
+| `get_invoice` | **`invoice_id`** | Full invoice with positions |
+| `get_invoice_pdf` | **`invoice_id`**, `output_path` | Saves the PDF, returns path, filename and size |
+| `create_invoice` | **`positions`**, `date` (today), `due` (+30 days), `currency` (CHF), `language` (de), `period_from`, `period_to`, `period_text`, `title`, `introduction`, `conditions`, `notes`, `contact_id`, `contact_address_id`, `isr_id`, `isr_position` (L) | Attaches the default payment slip unless `isr_id` is given |
+| `update_invoice` | **`invoice_id`**, plus any `create_invoice` field | Only the fields given change |
+| `change_invoice_status` | **`invoice_id`**, **`status`** | `DR` draft, `S` sent, `P` paid, `D` deleted |
+
+### Contacts
+
+| Tool | Parameters | Notes |
+|------|------------|-------|
+| `list_contacts` | `query`, `limit` (20) | Find a `contact_id`, email and address by name |
+| `get_contact` | **`contact_id`** | Contact with its addresses |
+| `create_contact` | **`name`**, **`city`**, `type` (`C` company or `P` person, default `C`), `email`, `phone`, `website`, `language` (de), `currency` (CHF), `vat_identification`, `name_addition`, `notes`, `street`, `street_no`, `street2`, `postcode`, `country` (CH) | Returns `contact_id` and `main_address_id` |
+| `update_contact` | **`contact_id`**, any `create_contact` field, `address_id` | Address fields update the main address unless `address_id` is given |
+| `delete_contact` | **`contact_id`** | Rejected while documents reference the contact |
+
+### Configuration
+
+| Tool | Parameters | Notes |
+|------|------------|-------|
+| `list_units` | none | Units with ids and scopes, for `unit_id` on positions |
+| `list_isrs` | none | QR/ISR payment slips with ids, for `isr_id` |
+
+Required parameters are in bold; defaults are in brackets. Dates use `YYYY-MM-DD`.
+
+### Position object
+
+| Field | Default | Description |
+|-------|---------|-------------|
+| **`name`** | | Position title |
+| **`price`** | | Price per unit in the document currency |
+| `description` | | Longer description |
+| `amount` | 1 | Quantity |
+| `vat` | 0 | VAT rate in percent |
+| `is_product` | false | `true` for products (unit item), `false` for services (unit hour) |
+| `unit_id` | from `is_product` | 1 hour, 2 day, 3 month, 4 quarter, 6 year, 7 item, 13 flat rate (see `list_units`) |
+| `discount_rate` | | Discount on the line |
+| `discount_type` | `P` | `P` percent, `A` absolute amount |
+
+### Resource
+
+| URI | Type | Content |
+|-----|------|---------|
+| `config://business` | `application/json` | The business config, see [Business config](#business-config-optional) |
+
+### Behaviour worth knowing
+
+- **Address resolution:** pass `contact_id` and the contact's main address is used
+  automatically. Pass `contact_address_id` to pick another address.
+- **New contacts:** smallinvoice indexes new contacts with a delay of a few seconds, so
+  `list_contacts` may not find a contact right after `create_contact`. Reading it by id
+  works immediately, so creating a contact and invoicing it in one go is safe.
+- **Units are scoped:** service units (hour, day, month, quarter, year) only stick on
+  positions with `is_product` false; smallinvoice silently changes them to item
+  otherwise. Flat rate fits both. Documents group services and products into separate
+  blocks.
+- **Discounts:** a 100% discount keeps an included service visible on the document at
+  zero cost.
+- **PDF paths:** `output_path` may be a folder or a file path ending in `.pdf`. Anything
+  else is treated as a folder; missing folders are created.
+
+## Troubleshooting
+
+**Every call fails with a 4xx error from `/auth/access-tokens`.** Check, in this order:
+
+1. The client id and secret were created or regenerated after 15 December 2026.
+2. The public IPv4 address of the machine running the server is whitelisted by
+   smallinvoice. Compare it with what support whitelisted (for example
+   `curl -4 https://ifconfig.me`). Home connections often change address; a VPN or office
+   connection with a fixed IPv4 address helps. IPv6-only connections do not work.
+3. The variables actually reach the server process (Claude Desktop does not read your
+   shell profile).
+
+**`list_contacts` or `list_isrs` is unavailable.** The API client lacks the `contact` or
+`configuration` scope. Add it in smallinvoice and restart the server.
+
+**Creating an offer or invoice fails without `contact_id`.** No default contact is set.
+Pass `contact_id` (look it up with `list_contacts`) or set
+`SMALLINVOICE_DEFAULT_CONTACT_ID`.
+
+**`SMALLINVOICE_..._ID must be a whole number`.** One of the optional id variables holds
+something other than digits. Leave it empty or remove it.
+
+**The server does not start in Claude Desktop.** Use the absolute path to `uv` and an
+absolute `--directory`.
 
 ## Development
 
-### Running Tests
-
 ```bash
-# Run all tests
-pytest
-
-# Run with verbose output
-pytest -v
-
-# Run specific test file
-pytest tests/test_api_client.py
+uv sync --extra dev
+uv run --extra dev pytest tests/ -q
 ```
 
-### Running the Server Manually
+The tests mock the smallinvoice API with [respx](https://lundberg.github.io/respx/) and
+never touch the network. CI runs them on Python 3.12, 3.13 and 3.14 against the locked
+dependencies. As a smoke test, `uv run smallinvoice-mcp` starts the server, waits for
+JSON-RPC on stdin and exits on Ctrl+C.
 
-The server speaks stdio and expects an MCP client on the other end, so running
-it by hand is only useful as a smoke test: it starts, waits for JSON-RPC on
-stdin and exits on Ctrl+C.
+See [CONTRIBUTING.md](CONTRIBUTING.md) for guidelines and the
+[official API v2 documentation](https://api.smallinvoice.com/v2/doc/) for the endpoints.
 
-```bash
-op run --env-file=.env -- uv run smallinvoice-mcp
-```
+## Security
 
-It takes no arguments; there is no host, port or HTTP mode.
-
-### PyCharm Configuration
-
-1. **Run MCP Server:**
-   - Run > Edit Configurations > Add New > Python
-   - Module name: `smallinvoice_mcp.server`
-   - Set environment variables as needed
-
-2. **Run Tests:**
-   - Run > Edit Configurations > Add New > pytest
-   - Target: `tests/`
-
-## API Reference
-
-### list_offers
-
-List offers with optional search.
-
-**Parameters:**
-- `query` (string, optional): Search query
-- `limit` (integer, optional): Max results (default: 20, max: 200)
-
-### get_offer
-
-Get details of a specific offer.
-
-**Parameters:**
-- `offer_id` (integer, required): The offer ID
-
-### create_offer
-
-Create a new offer.
-
-**Parameters:**
-- `positions` (array, required): List of position objects
-  - `name` (string, required): Position name
-  - `price` (number, required): Price per unit
-  - `description` (string, optional): Description
-  - `amount` (number, optional): Quantity (default: 1)
-  - `vat` (number, optional): VAT rate (default: 8.1)
-- `date` (string, optional): Offer date (YYYY-MM-DD)
-- `valid_until` (string, optional): Valid until date
-- `currency` (string, optional): Currency code (default: CHF)
-- `language` (string, optional): Language code (default: de)
-- `title` (string, optional): Document title
-- `introduction` (string, optional): Introduction text
-- `conditions` (string, optional): Terms and conditions
-- `notes` (string, optional): Internal notes
-
-### update_offer
-
-Update an existing offer.
-
-**Parameters:**
-- `offer_id` (integer, required): The offer ID to update
-- All other parameters from `create_offer` are optional
-
-### list_invoices
-
-List invoices with optional search.
-
-**Parameters:**
-- `query` (string, optional): Search query
-- `limit` (integer, optional): Max results (default: 20, max: 200)
-
-### get_invoice
-
-Get details of a specific invoice.
-
-**Parameters:**
-- `invoice_id` (integer, required): The invoice ID
-
-### get_invoice_pdf
-
-Download the rendered PDF of an invoice and save it to disk. Returns the absolute path,
-filename and size as JSON.
-
-**Parameters:**
-- `invoice_id` (integer, required): The invoice ID
-- `output_path` (string, optional): A directory, or a full file path ending in `.pdf`.
-  Anything without a `.pdf` suffix is treated as a directory, and missing directories are
-  created. Defaults to `SMALLINVOICE_PDF_DIR`, or `<temp dir>/smallinvoice-pdfs`.
-
-### change_invoice_status
-
-Change an invoice's status, for example from draft to sent so it counts as an open
-receivable.
-
-**Parameters:**
-- `invoice_id` (integer, required): The invoice ID
-- `status` (string, required): Target status code. `DR` draft, `S` sent (issued),
-  `P` paid, `D` deleted. Lower case is accepted and normalised.
-
-### create_invoice
-
-Create a new invoice.
-
-**Parameters:**
-- `positions` (array, required): List of position objects
-  - `name` (string, required): Position name
-  - `price` (number, required): Price per unit
-  - `description` (string, optional): Description
-  - `amount` (number, optional): Quantity (default: 1)
-  - `vat` (number, optional): VAT rate (default: 0)
-  - `is_product` (boolean, optional): True for products (piece unit), false for services (hour unit)
-- `date` (string, optional): Invoice date (YYYY-MM-DD, default: today)
-- `due` (string, optional): Due date (YYYY-MM-DD, default: 30 days from now)
-- `currency` (string, optional): Currency code (default: CHF)
-- `language` (string, optional): Language code (default: de)
-- `period_from` (string, optional): Service period start date (YYYY-MM-DD)
-- `period_to` (string, optional): Service period end date (YYYY-MM-DD)
-- `period_text` (string, optional): Service/delivery period description
-- `title` (string, optional): Document title
-- `introduction` (string, optional): Introduction text
-- `conditions` (string, optional): Terms and conditions
-- `notes` (string, optional): Internal notes
-
-### update_invoice
-
-Update an existing invoice.
-
-**Parameters:**
-- `invoice_id` (integer, required): The invoice ID to update
-- All other parameters from `create_invoice` are optional
+Report vulnerabilities privately as described in [SECURITY.md](SECURITY.md). Never commit
+`.env`, `.mcp.json` or other files with credentials; all of them are gitignored.
 
 ## License
 
-MIT
+[MIT](LICENSE), Copyright (c) 2026 Thread IT. Provided as is, without warranty: you are
+responsible for the documents the server creates in your smallinvoice account.
